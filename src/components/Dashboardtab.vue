@@ -2,33 +2,53 @@
 <script setup>
 import { ref, onMounted, computed } from "vue";
 
+// ✅ IMPORT FONT AWESOME
+import { library } from "@fortawesome/fontawesome-svg-core";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import {
+  faPesoSign,
+  faUsers,
+  faClock,
+  faBuildingColumns,
+  faCalendarDay,
+  faUser,
+  faCircleExclamation,
+  faFileLines,
+  faSpinner,
+} from "@fortawesome/free-solid-svg-icons";
+
+// Add icons to library
+library.add(
+  faPesoSign,
+  faUsers,
+  faClock,
+  faBuildingColumns,
+  faCalendarDay,
+  faUser,
+  faCircleExclamation,
+  faFileLines,
+  faSpinner,
+);
+
 const stats = ref({
   totalCollection: 0,
   totalMembers: 0,
   todayCollections: 0,
   topCollegeDepartment: "N/A",
   topDepartmentCount: 0,
-  topDepartmentAmount: 0, // Added to store the amount
+  topDepartmentAmount: 0,
 });
 
 const recentPayments = ref([]);
 const isLoading = ref(true);
 const error = ref(null);
 
-// Compute top college department display with amount
-const topDepartmentDisplay = computed(() => {
-  if (stats.value.topCollegeDepartment === "N/A") {
-    return "No data yet";
-  }
-  return `${stats.value.topCollegeDepartment} (₱${Number(stats.value.topDepartmentAmount).toLocaleString()})`;
-});
-
 const fetchDashboardData = async () => {
   isLoading.value = true;
   error.value = null;
 
   try {
-    // ===== FETCH STATS =====
+    // ===== FETCH STATS (EXCLUDING DELETED RECORDS) =====
     const statsResponse = await fetch(
       "http://localhost/usc-membership/backend/dashboard_stats.php",
       {
@@ -63,13 +83,13 @@ const fetchDashboardData = async () => {
         todayCollections: statsData.data.today_collections || 0,
         topCollegeDepartment: statsData.data.top_department?.name || "N/A",
         topDepartmentCount: statsData.data.top_department?.count || 0,
-        topDepartmentAmount: statsData.data.top_department?.amount || 0, // Get the amount
+        topDepartmentAmount: statsData.data.top_department?.amount || 0,
       };
     } else {
       console.error("Stats API returned success: false", statsData);
     }
 
-    // ===== FETCH PAYMENTS =====
+    // ===== FETCH PAYMENTS (EXCLUDING DELETED RECORDS) =====
     const paymentsResponse = await fetch(
       "http://localhost/usc-membership/backend/recent_payments.php",
       {
@@ -99,7 +119,10 @@ const fetchDashboardData = async () => {
     }
 
     if (paymentsData.success) {
-      recentPayments.value = paymentsData.data;
+      // Filter out any records that might have slipped through (double-check)
+      recentPayments.value = (paymentsData.data || []).filter(
+        (payment) => !payment.deleted_at, // Safety filter
+      );
     } else {
       throw new Error(paymentsData.message || "Failed to load payments");
     }
@@ -126,21 +149,9 @@ onMounted(() => {
       </div>
       <div class="header-right">
         <span class="date-badge">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-            <line x1="16" y1="2" x2="16" y2="6" />
-            <line x1="8" y1="2" x2="8" y2="6" />
-            <line x1="3" y1="10" x2="21" y2="10" />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'calendar-day']" class="icon-sm" />
           {{
-            new Date().toLocaleDateString("en-US", {
+            new Date().toLocaleDateString("en-PH", {
               weekday: "long",
               year: "numeric",
               month: "long",
@@ -157,23 +168,11 @@ onMounted(() => {
         <div class="stat-top">
           <span class="stat-label">Total Collection</span>
           <div class="stat-icon-wrap green">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <path
-                d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1"
-              />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'peso-sign']" class="icon-md" />
           </div>
         </div>
         <div class="stat-value">
-          ₱{{ Number(stats.totalCollection).toLocaleString() }}
+          ₱{{ Number(stats.totalCollection).toLocaleString("en-PH") }}
         </div>
         <div class="stat-sub">Membership Fee Collections</div>
         <div class="stat-bar green-bar"></div>
@@ -183,23 +182,11 @@ onMounted(() => {
         <div class="stat-top">
           <span class="stat-label">Number of Students</span>
           <div class="stat-icon-wrap blue">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'users']" class="icon-md" />
           </div>
         </div>
         <div class="stat-value">
-          {{ Number(stats.totalMembers).toLocaleString() }}
+          {{ Number(stats.totalMembers).toLocaleString("en-PH") }}
         </div>
         <div class="stat-sub">Active members</div>
         <div class="stat-bar blue-bar"></div>
@@ -209,23 +196,13 @@ onMounted(() => {
         <div class="stat-top">
           <span class="stat-label">Today's Collections</span>
           <div class="stat-icon-wrap amber">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <polyline points="12 6 12 12 16 14" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'clock']" class="icon-md" />
           </div>
         </div>
         <div class="stat-value">
-          ₱{{ Number(stats.todayCollections).toLocaleString() }}
+          ₱{{ Number(stats.todayCollections).toLocaleString("en-PH") }}
         </div>
-        <div class="stat-sub">{{ new Date().toLocaleDateString() }}</div>
+        <div class="stat-sub">{{ new Date().toLocaleDateString("en-PH") }}</div>
         <div class="stat-bar amber-bar"></div>
       </div>
 
@@ -233,27 +210,17 @@ onMounted(() => {
         <div class="stat-top">
           <span class="stat-label">Top College/Department</span>
           <div class="stat-icon-wrap rose">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-              <line x1="6" y1="8" x2="10" y2="8" />
-              <line x1="6" y1="12" x2="10" y2="12" />
-              <line x1="14" y1="8" x2="18" y2="8" />
-              <line x1="14" y1="12" x2="18" y2="12" />
-            </svg>
+            <FontAwesomeIcon
+              :icon="['fas', 'building-columns']"
+              class="icon-md"
+            />
           </div>
         </div>
-        <!-- Changed: Now shows the college with highest sales amount -->
         <div class="stat-value">{{ stats.topCollegeDepartment }}</div>
         <div class="stat-sub">
-          Total Sales: ₱{{ Number(stats.topDepartmentAmount).toLocaleString() }}
+          Total Sales: ₱{{
+            Number(stats.topDepartmentAmount).toLocaleString("en-PH")
+          }}
         </div>
         <div class="stat-bar rose-bar"></div>
       </div>
@@ -266,21 +233,6 @@ onMounted(() => {
           <h2 class="table-title">Recent Payments</h2>
           <span class="table-subtitle">Latest transaction records</span>
         </div>
-        <button class="export-btn">
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          Export
-        </button>
       </div>
 
       <div class="table-wrap">
@@ -304,20 +256,11 @@ onMounted(() => {
             <tr v-if="isLoading">
               <td colspan="10" class="empty-cell">
                 <div class="loading-state">
-                  <svg class="spinner" viewBox="0 0 24 24" fill="none">
-                    <circle
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      stroke-width="3"
-                      style="opacity: 0.2"
-                    />
-                    <path
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                    />
-                  </svg>
+                  <FontAwesomeIcon
+                    :icon="['fas', 'spinner']"
+                    class="icon-md spinner"
+                    spin
+                  />
                   <span>Loading records...</span>
                 </div>
               </td>
@@ -327,17 +270,10 @@ onMounted(() => {
             <tr v-else-if="error">
               <td colspan="10" class="empty-cell">
                 <div class="error-state">
-                  <svg
-                    width="36"
-                    height="36"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                  >
-                    <circle cx="12" cy="12" r="10" stroke-width="1.5" />
-                    <line x1="12" y1="8" x2="12" y2="12" stroke-width="1.5" />
-                    <circle cx="12" cy="16" r="1" fill="currentColor" />
-                  </svg>
+                  <FontAwesomeIcon
+                    :icon="['fas', 'circle-exclamation']"
+                    class="icon-xl"
+                  />
                   <p>{{ error }}</p>
                 </div>
               </td>
@@ -347,18 +283,10 @@ onMounted(() => {
             <tr v-else-if="!recentPayments || recentPayments.length === 0">
               <td colspan="10" class="empty-cell">
                 <div class="empty-state">
-                  <svg
-                    width="36"
-                    height="36"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                  >
-                    <path
-                      d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                    />
-                  </svg>
+                  <FontAwesomeIcon
+                    :icon="['fas', 'file-lines']"
+                    class="icon-xl"
+                  />
                   <p>No recent payments found</p>
                 </div>
               </td>
@@ -387,7 +315,7 @@ onMounted(() => {
                 }}</span>
               </td>
               <td class="amount-cell">
-                ₱{{ Number(payment.amount || 0).toLocaleString() }}
+                ₱{{ Number(payment.amount || 0).toLocaleString("en-PH") }}
               </td>
               <td class="students-cell">
                 {{ payment.number_of_students || "0" }}
@@ -397,17 +325,7 @@ onMounted(() => {
               </td>
               <td class="processor-cell">
                 <div class="processor-info">
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                  >
-                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                    <circle cx="12" cy="7" r="4" />
-                  </svg>
+                  <FontAwesomeIcon :icon="['fas', 'user']" class="icon-xs" />
                   <span class="processor-name">{{
                     payment.processed_by || "Unknown"
                   }}</span>
@@ -417,7 +335,7 @@ onMounted(() => {
                 {{
                   payment.date_created
                     ? new Date(payment.date_created).toLocaleDateString(
-                        "en-US",
+                        "en-PH",
                         {
                           year: "numeric",
                           month: "short",
@@ -440,9 +358,8 @@ onMounted(() => {
 
 .dashboard-root {
   font-family: "DM Sans", sans-serif;
-  /* background: #f4f6f9; */
   min-height: 100vh;
-  padding: 2rem 2.5rem;
+  padding: 4px 0;
   color: #1a1d23;
 }
 
@@ -605,20 +522,6 @@ onMounted(() => {
   color: #a0a8b8;
 }
 
-.export-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #0f1117;
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  padding: 0.55rem 1.1rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 /* Table */
 .table-wrap {
   overflow-x: auto;
@@ -767,11 +670,35 @@ onMounted(() => {
   color: #b0b8cc;
 }
 
+/* Icon size utilities */
+.icon-xs {
+  width: 12px;
+  height: 12px;
+}
+
+.icon-sm {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-md {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-lg {
+  width: 24px;
+  height: 24px;
+}
+
+.icon-xl {
+  width: 36px;
+  height: 36px;
+}
+
+/* Spinner animation */
 .spinner {
-  width: 20px;
-  height: 20px;
   animation: spin 0.8s linear infinite;
-  color: #17a34a;
 }
 
 @keyframes spin {

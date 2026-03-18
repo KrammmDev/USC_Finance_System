@@ -1,37 +1,143 @@
 <!-- src/components/AppSidebar.vue -->
 <script setup>
-import { ref } from "vue";
+import { ref, computed } from "vue";
+
+// ✅ IMPORT FONT AWESOME
+import { library } from "@fortawesome/fontawesome-svg-core";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import {
+  faHouse, // Dashboard
+  faPlusCircle, // Add Remittance
+  faMagnifyingGlass, // Payment Records (Search)
+  faChartSimple, // Reports (Chart)
+  faArrowRightFromBracket, // Logout
+  faChevronLeft, // Collapse toggle
+  faChevronRight, // Expand toggle
+  faUser, // User avatar fallback
+  faGear, // Settings/Role Management
+  faUsers, // For Role Management
+  // ✅ ADD THESE ICONS for Backup & Restore
+  faDatabase, // Backup & Restore icon
+  faDownload, // Export
+  faUpload, // Restore
+  faCircleNotch, // Loading spinner
+  faFileExport, // Alternative export icon
+  faFileImport, // Alternative import icon
+} from "@fortawesome/free-solid-svg-icons";
+
+// Add icons to library
+library.add(
+  faHouse,
+  faPlusCircle,
+  faMagnifyingGlass,
+  faChartSimple,
+  faArrowRightFromBracket,
+  faChevronLeft,
+  faChevronRight,
+  faUser,
+  faGear,
+  faUsers,
+  // ✅ ADD THESE
+  faDatabase,
+  faDownload,
+  faUpload,
+  faCircleNotch,
+  faFileExport,
+  faFileImport,
+);
 
 const props = defineProps({
   activeTab: { type: String, required: true },
   collapsed: { type: Boolean, default: false },
   user: { type: Object, default: () => ({}) },
+  userRole: { type: String, default: "finance" }, // ← ADD THIS
 });
 
 const emit = defineEmits(["update:activeTab", "update:collapsed", "logout"]);
 
-const tabs = [
+// Base tabs available to all users
+const baseTabs = [
   {
     id: "dashboard",
     label: "Dashboard",
-    icon: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
+    icon: "house",
   },
   {
     id: "add-record",
     label: "Add Remittance",
-    icon: "M12 6v6m0 0v6m0-6h6m-6 0H6",
+    icon: "plus-circle",
   },
   {
     id: "search",
     label: "Payment Records",
-    icon: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z",
+    icon: "magnifying-glass",
   },
   {
     id: "reports",
     label: "Reports",
-    icon: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z",
+    icon: "chart-simple",
   },
 ];
+
+// Role Management tab - only for superadmin
+const roleManagementTab = {
+  id: "role-management",
+  label: "Role Management",
+  icon: "users",
+};
+
+// ✅ Backup & Restore tab - only for superadmin
+const backupRestoreTab = {
+  id: "backup-restore",
+  label: "Backup & Restore",
+  icon: "database", // faDatabase icon
+};
+
+// Computed tabs based on user role - with specific order
+const tabs = computed(() => {
+  const tabsList = [];
+
+  // Base tabs in specific order
+  const dashboardTab = baseTabs.find((t) => t.id === "dashboard");
+  const addRecordTab = baseTabs.find((t) => t.id === "add-record");
+  const searchTab = baseTabs.find((t) => t.id === "search");
+  const reportsTab = baseTabs.find((t) => t.id === "reports");
+
+  // Add base tabs in order
+  if (dashboardTab) tabsList.push(dashboardTab);
+  if (addRecordTab) tabsList.push(addRecordTab);
+  if (searchTab) tabsList.push(searchTab);
+  if (reportsTab) tabsList.push(reportsTab);
+
+  // Add superadmin-only tabs at the bottom
+  if (props.userRole === "superadmin") {
+    tabsList.push(roleManagementTab);
+    tabsList.push(backupRestoreTab); // ✅ Add Backup & Restore
+  }
+
+  return tabsList;
+});
+
+// Get role display name
+const roleDisplay = computed(() => {
+  const roles = {
+    superadmin: "superadmin",
+    admin: "admin",
+    finance: "finance",
+  };
+  return roles[props.userRole] || props.userRole;
+});
+
+// Get role badge color
+const roleBadgeClass = computed(() => {
+  return (
+    {
+      superadmin: "role-badge-superadmin",
+      admin: "role-badge-admin",
+      finance: "role-badge-finance",
+    }[props.userRole] || ""
+  );
+});
 </script>
 
 <template>
@@ -58,28 +164,29 @@ const tabs = [
         @click="emit('update:collapsed', !collapsed)"
         :title="collapsed ? 'Expand' : 'Collapse'"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path v-if="!collapsed" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
-          <path v-else d="M13 5l7 7-7 7M5 5l7 7-7 7" />
-        </svg>
+        <FontAwesomeIcon
+          :icon="['fas', collapsed ? 'chevron-right' : 'chevron-left']"
+          class="icon-sm"
+        />
       </button>
     </div>
 
-    <!-- User Info -->
+    <!-- User Info with Role Badge -->
     <div class="sidebar-user">
       <div class="user-avatar">
-        <span>{{ user.first_name?.charAt(0)?.toUpperCase() || "O" }}</span>
+        <span v-if="user.first_name?.charAt(0)">
+          {{ user.first_name.charAt(0).toUpperCase() }}
+        </span>
+        <FontAwesomeIcon v-else :icon="['fas', 'user']" class="icon-sm" />
       </div>
       <div class="user-info">
         <p class="user-name">{{ user.username || "Officer" }}</p>
-        <p class="user-role">{{ user.full_name || "Officer" }}</p>
+        <div class="user-role-container">
+          <p class="user-role">{{ user.full_name || "Officer" }}</p>
+          <span class="role-badge" :class="roleBadgeClass">{{
+            roleDisplay
+          }}</span>
+        </div>
       </div>
     </div>
 
@@ -94,17 +201,7 @@ const tabs = [
         :title="collapsed ? tab.label : ''"
       >
         <span class="nav-item-indicator" v-if="activeTab === tab.id"></span>
-        <svg
-          class="nav-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path :d="tab.icon" />
-        </svg>
+        <FontAwesomeIcon :icon="['fas', tab.icon]" class="nav-icon icon-md" />
         <span class="nav-label">{{ tab.label }}</span>
         <!-- Tooltip for collapsed -->
         <span class="nav-tooltip">{{ tab.label }}</span>
@@ -118,19 +215,10 @@ const tabs = [
         @click="emit('logout')"
         :title="collapsed ? 'Logout' : ''"
       >
-        <svg
-          class="nav-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path
-            d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-          />
-        </svg>
+        <FontAwesomeIcon
+          :icon="['fas', 'arrow-right-from-bracket']"
+          class="nav-icon icon-md"
+        />
         <span class="nav-label">Logout</span>
         <span class="nav-tooltip">Logout</span>
       </button>
@@ -146,16 +234,15 @@ const tabs = [
   height: 100vh;
   position: sticky;
   top: 0;
-  flex-shrink: 0; /* CRITICAL: prevents sidebar from being squished */
+  flex-shrink: 0;
   overflow: hidden;
   background: #0f172a;
   color: #94a3b8;
   transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  /* No min/max-width here — controlled by modifier classes below */
 }
 
 .sidebar--expanded {
-  width: 240px;
+  width: 260px; /* Slightly wider to accommodate role badge */
 }
 .sidebar--collapsed {
   width: 64px;
@@ -177,7 +264,7 @@ const tabs = [
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0; /* allows text truncation */
+  min-width: 0;
 }
 
 .sidebar-logo {
@@ -223,16 +310,12 @@ const tabs = [
     background 0.15s,
     color 0.15s;
 }
-.sidebar-toggle svg {
-  width: 16px;
-  height: 16px;
-}
 .sidebar-toggle:hover {
   background: rgba(255, 255, 255, 0.07);
   color: #94a3b8;
 }
 
-/* ── User info ── */
+/* ── User info with role badge ── */
 .sidebar-user {
   display: flex;
   align-items: center;
@@ -244,8 +327,8 @@ const tabs = [
 }
 
 .user-avatar {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
   background: #1e293b;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -253,7 +336,7 @@ const tabs = [
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: #94a3b8;
 }
@@ -265,7 +348,7 @@ const tabs = [
   transition:
     opacity 0.2s,
     width 0.25s;
-  width: 160px;
+  width: 180px;
 }
 .sidebar--collapsed .user-info {
   opacity: 0;
@@ -280,13 +363,49 @@ const tabs = [
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin: 0;
+  margin: 0 0 2px;
 }
+
+.user-role-container {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .user-role {
   font-size: 11px;
-  color: #475569;
+  color: #64748b;
   white-space: nowrap;
-  margin: 2px 0 0;
+  margin: 0;
+}
+
+.role-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.role-badge-superadmin {
+  background: #6b21a5;
+  color: #f3e8ff;
+  border: 1px solid #9333ea;
+}
+
+.role-badge-admin {
+  background: #854d0e;
+  color: #fef9c3;
+  border: 1px solid #ca8a04;
+}
+
+.role-badge-finance {
+  background: #065f46;
+  color: #d1fae5;
+  border: 1px solid #059669;
 }
 
 /* ── Nav ── */
@@ -296,7 +415,8 @@ const tabs = [
   display: flex;
   flex-direction: column;
   gap: 2px;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .nav-section-label {
@@ -423,5 +543,39 @@ const tabs = [
 .logout-btn:hover {
   color: #f87171;
   background: rgba(248, 113, 113, 0.08);
+}
+
+/* Icon size utilities */
+.icon-sm {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-md {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-lg {
+  width: 24px;
+  height: 24px;
+}
+
+/* Scrollbar styling */
+.sidebar-nav::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: #475569;
 }
 </style>

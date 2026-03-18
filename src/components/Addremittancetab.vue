@@ -2,11 +2,37 @@
 <script setup>
 import { ref, onMounted } from "vue";
 
+// ✅ IMPORT FONT AWESOME
+import { library } from "@fortawesome/fontawesome-svg-core";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import {
+  faReceipt, // Para sa header icon
+  faUser, // Para sa processor indicator
+  faCheckCircle, // Para sa success alert
+  faExclamationCircle, // Para sa error alert
+  faPesoSign, // Para sa amount prefix
+  faSpinner, // Para sa loading spinner
+  faTrashCan, // Para sa clear button
+  faFloppyDisk, // Para sa save button
+} from "@fortawesome/free-solid-svg-icons";
+
+// Add icons to library
+library.add(
+  faReceipt,
+  faUser,
+  faCheckCircle,
+  faExclamationCircle,
+  faPesoSign,
+  faSpinner,
+  faTrashCan,
+  faFloppyDisk,
+);
+
 const emit = defineEmits(["saved"]);
 
 const emptyForm = () => ({
   reference_number: "",
-  officer_name: "", // <-- BINALIK ITO! (kung sino ang nag-remit)
+  officer_name: "",
   organization: "",
   college_department: "",
   amount: "",
@@ -18,15 +44,13 @@ const form = ref(emptyForm());
 const submitting = ref(false);
 const success = ref(false);
 const error = ref("");
-const currentUser = ref(null); // Store logged-in user info (processor)
+const currentUser = ref(null);
 
-// Kunin ang logged-in user info sa pag-load ng component
 onMounted(() => {
   const userStr = localStorage.getItem("user");
   if (userStr) {
     try {
       currentUser.value = JSON.parse(userStr);
-      // console.log("Logged in processor:", currentUser.value);
     } catch (e) {
       console.error("Error parsing user data:", e);
     }
@@ -40,7 +64,7 @@ const clearForm = () => {
 };
 
 const isValid = () =>
-  form.value.officer_name?.trim() && // <-- BINALIK ANG VALIDATION
+  form.value.officer_name?.trim() &&
   form.value.organization?.trim() &&
   form.value.college_department?.trim() &&
   form.value.reference_number?.trim() &&
@@ -54,9 +78,6 @@ const submit = async () => {
   error.value = "";
 
   try {
-    // console.log("Submitting data:", form.value);
-    // console.log("Processed by (from session):", currentUser.value?.username);
-
     const response = await fetch(
       "http://localhost/usc-membership/backend/add_remittance.php",
       {
@@ -65,22 +86,18 @@ const submit = async () => {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        body: JSON.stringify(form.value), // processed_by HINDI kasama (galing session)
-        credentials: "include", // <-- IMPORTANT: Para ma-send ang session
+        body: JSON.stringify(form.value),
+        credentials: "include",
       },
     );
 
-    // console.log("Response status:", response.status);
-
     const data = await response.json();
-    // console.log("Response data:", data);
 
     if (data.success) {
       success.value = true;
       form.value = emptyForm();
       emit("saved");
 
-      // Auto-hide success message after 3 seconds
       setTimeout(() => {
         success.value = false;
       }, 3000);
@@ -102,37 +119,17 @@ const submit = async () => {
       <!-- Header with Processor Info -->
       <div class="card-header">
         <div class="header-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.5"
-              d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z"
-            />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'receipt']" class="icon-lg" />
         </div>
         <div>
           <h2>New Remittance Record</h2>
           <p>Fill in the details below to record a new USC fee payment.</p>
-          <!-- Display processor info (kung sino ang naka-login) -->
+          <!-- Display processor info -->
           <div class="processor-indicator" v-if="currentUser">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-            >
-              <path
-                d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"
-                stroke-width="1.5"
-              />
-              <circle cx="12" cy="7" r="4" stroke-width="1.5" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'user']" class="icon-xs" />
             <span>
               Processing as: <strong>{{ currentUser.username }}</strong>
             </span>
-            <span class="badge">Auto</span>
           </div>
         </div>
       </div>
@@ -142,28 +139,17 @@ const submit = async () => {
       <!-- Alerts -->
       <transition name="slide">
         <div v-if="success" class="alert alert--success">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'check-circle']" class="icon-sm" />
           Remittance record saved successfully!
         </div>
       </transition>
 
       <transition name="slide">
         <div v-if="error" class="alert alert--error">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-            />
-          </svg>
+          <FontAwesomeIcon
+            :icon="['fas', 'exclamation-circle']"
+            class="icon-sm"
+          />
           {{ error }}
         </div>
       </transition>
@@ -183,9 +169,12 @@ const submit = async () => {
             <span class="hint">Must be unique</span>
           </div>
           <div class="field">
-            <label>Amount (₱) <span class="req">*</span></label>
+            <label>Amount <span class="req">*</span></label>
             <div class="input-prefix">
-              <span class="prefix">₱</span>
+              <FontAwesomeIcon
+                :icon="['fas', 'peso-sign']"
+                class="prefix-icon"
+              />
               <input
                 v-model="form.amount"
                 type="number"
@@ -198,7 +187,7 @@ const submit = async () => {
         </div>
       </div>
 
-      <!-- Section: Remitter Information (BAGONG SECTION - ITO ANG NAGBABAYAD) -->
+      <!-- Section: Remitter Information -->
       <div class="section">
         <div class="section-label">Remitter Information</div>
         <div class="field-group cols-1">
@@ -278,31 +267,26 @@ const submit = async () => {
           >Fields marked <span class="req">*</span> are required</span
         >
         <div class="btn-group">
-          <button class="btn-clear" @click="clearForm">Clear</button>
+          <button class="btn-clear" @click="clearForm">
+            <FontAwesomeIcon :icon="['fas', 'trash-can']" class="icon-sm" />
+            Clear
+          </button>
           <button
             class="btn-save"
             @click="submit"
             :disabled="submitting || !isValid()"
           >
-            <svg
+            <FontAwesomeIcon
               v-if="submitting"
-              class="spinner"
-              viewBox="0 0 24 24"
-              fill="none"
-            >
-              <circle
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                stroke-width="4"
-                style="opacity: 0.2"
-              />
-              <path
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-              />
-            </svg>
+              :icon="['fas', 'spinner']"
+              class="icon-sm spinner"
+              spin
+            />
+            <FontAwesomeIcon
+              v-else
+              :icon="['fas', 'floppy-disk']"
+              class="icon-sm"
+            />
             {{ submitting ? "Saving..." : "Save Record" }}
           </button>
         </div>
@@ -364,12 +348,12 @@ const submit = async () => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  color: #16a34a;
 }
 
 .header-icon svg {
   width: 22px;
   height: 22px;
-  stroke: #16a34a;
 }
 
 .card-header h2 {
@@ -399,7 +383,7 @@ const submit = async () => {
 }
 
 .processor-indicator svg {
-  stroke: #0284c7;
+  color: #0284c7;
 }
 
 .processor-indicator .badge {
@@ -546,17 +530,17 @@ input.mono {
   align-items: center;
 }
 
-.prefix {
+.prefix-icon {
   position: absolute;
   left: 0.875rem;
-  font-size: 0.875rem;
   color: #6b7280;
   pointer-events: none;
-  font-weight: 500;
+  width: 14px;
+  height: 14px;
 }
 
 .input-prefix input {
-  padding-left: 1.875rem;
+  padding-left: 2.25rem;
 }
 
 .hint {
@@ -583,6 +567,9 @@ input.mono {
 }
 
 .btn-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   padding: 0.575rem 1.25rem;
   border: 1px solid #d1d5db;
   border-radius: 8px;
@@ -603,7 +590,7 @@ input.mono {
 }
 
 .btn-save {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
   padding: 0.575rem 1.5rem;
@@ -626,11 +613,29 @@ input.mono {
   cursor: not-allowed;
 }
 
-.spinner {
+/* Icon sizes */
+.icon-xs {
+  width: 12px;
+  height: 12px;
+}
+
+.icon-sm {
   width: 14px;
   height: 14px;
+}
+
+.icon-md {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-lg {
+  width: 22px;
+  height: 22px;
+}
+
+.spinner {
   animation: spin 0.75s linear infinite;
-  flex-shrink: 0;
 }
 
 @keyframes spin {

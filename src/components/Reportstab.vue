@@ -15,6 +15,37 @@ import {
 } from "chart.js";
 import { Line, Pie } from "vue-chartjs";
 
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import { library } from "@fortawesome/fontawesome-svg-core";
+import {
+  faPesoSign, // Para sa Total Collected (MAY PESO SIGN!)
+  faFileLines, // Para sa Total Transactions
+  faCalculator, // Para sa Average
+  faChartLine, // Para sa charts section
+  faTable, // Para sa table section
+  faDownload, // Para sa export button
+  faMagnifyingGlass, // Para sa no records
+  faCircleExclamation, // Para sa error
+  faSliders, // Para sa controls
+  faChevronDown, // Para sa select dropdowns
+  faArrowsRotate, // Para sa loading spinner
+} from "@fortawesome/free-solid-svg-icons";
+
+// Add icons to library
+library.add(
+  faPesoSign,
+  faFileLines,
+  faCalculator,
+  faChartLine,
+  faTable,
+  faDownload,
+  faMagnifyingGlass,
+  faCircleExclamation,
+  faSliders,
+  faChevronDown,
+  faArrowsRotate,
+);
+
 // Register ChartJS components
 ChartJS.register(
   CategoryScale,
@@ -245,25 +276,25 @@ const generateReport = async () => {
 };
 
 const generatePieChart = (records) => {
-  const orgGroups = {};
+  const deptGroups = {}; // Change from orgGroups to deptGroups
 
   records.forEach((record) => {
-    const org = record.organization || "Unassigned";
+    const dept = record.college_department || "Unassigned"; // Use college_department
     const amount = extractAmount(record.amount);
 
-    if (!orgGroups[org]) {
-      orgGroups[org] = 0;
+    if (!deptGroups[dept]) {
+      deptGroups[dept] = 0;
     }
-    orgGroups[org] += amount;
+    deptGroups[dept] += amount;
   });
 
-  // Sort organizations by amount (highest first)
-  const sortedOrgs = Object.entries(orgGroups)
+  // Sort departments by amount (highest first)
+  const sortedDepts = Object.entries(deptGroups)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6); // Limit to top 6
 
-  const orgLabels = sortedOrgs.map((item) => item[0]);
-  const orgAmounts = sortedOrgs.map((item) => item[1]);
+  const deptLabels = sortedDepts.map((item) => item[0]);
+  const deptAmounts = sortedDepts.map((item) => item[1]);
 
   // Generate colors
   const backgroundColors = [
@@ -285,13 +316,13 @@ const generatePieChart = (records) => {
   ];
 
   pieChartData.value = {
-    labels: orgLabels,
+    labels: deptLabels,
     datasets: [
       {
-        label: "Collection by Organization",
-        data: orgAmounts,
-        backgroundColor: backgroundColors.slice(0, orgLabels.length),
-        borderColor: borderColors.slice(0, orgLabels.length),
+        label: "Collection by College/Department", // Updated label
+        data: deptAmounts,
+        backgroundColor: backgroundColors.slice(0, deptLabels.length),
+        borderColor: borderColors.slice(0, deptLabels.length),
         borderWidth: 2,
         hoverOffset: 4,
       },
@@ -512,7 +543,7 @@ watch([reportType, reportYear, reportMonth], () => {
       <div class="page-header-right">
         <div class="header-badge">
           <span class="badge-dot"></span>
-          Live Data
+          <span>Live Data</span>
         </div>
       </div>
     </div>
@@ -521,18 +552,7 @@ watch([reportType, reportYear, reportMonth], () => {
     <div class="panel controls-panel">
       <div class="panel-header">
         <div class="panel-title-row">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <line x1="4" y1="6" x2="20" y2="6" />
-            <line x1="4" y1="12" x2="14" y2="12" />
-            <line x1="4" y1="18" x2="10" y2="18" />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'sliders']" class="icon-sm" />
           <span>Report Parameters</span>
         </div>
       </div>
@@ -546,15 +566,10 @@ watch([reportType, reportYear, reportMonth], () => {
               <option value="annual">Annual</option>
               <option value="all">All Records</option>
             </select>
-            <svg
-              class="select-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            <FontAwesomeIcon
+              :icon="['fas', 'chevron-down']"
+              class="select-icon icon-sm"
+            />
           </div>
         </div>
 
@@ -566,15 +581,10 @@ watch([reportType, reportYear, reportMonth], () => {
                 {{ y }}
               </option>
             </select>
-            <svg
-              class="select-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            <FontAwesomeIcon
+              :icon="['fas', 'chevron-down']"
+              class="select-icon icon-sm"
+            />
           </div>
         </div>
 
@@ -591,15 +601,10 @@ watch([reportType, reportYear, reportMonth], () => {
                 {{ m.label }}
               </option>
             </select>
-            <svg
-              class="select-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            <FontAwesomeIcon
+              :icon="['fas', 'chevron-down']"
+              class="select-icon icon-sm"
+            />
           </div>
         </div>
 
@@ -609,32 +614,17 @@ watch([reportType, reportYear, reportMonth], () => {
             :disabled="reportLoading"
             class="btn-generate"
           >
-            <svg
+            <FontAwesomeIcon
               v-if="reportLoading"
-              class="spin-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path
-                d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                stroke-opacity="0.3"
-              />
-              <path d="M21 12a9 9 0 00-9-9" />
-            </svg>
-            <svg
+              :icon="['fas', 'arrows-rotate']"
+              class="icon-sm spin-icon"
+              spin
+            />
+            <FontAwesomeIcon
               v-else
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              width="15"
-              height="15"
-            >
-              <polyline points="1 4 1 10 7 10" />
-              <path d="M3.51 15a9 9 0 101.46-4" />
-            </svg>
+              :icon="['fas', 'download']"
+              class="icon-sm"
+            />
             {{ reportLoading ? "Generating…" : "Generate Report" }}
           </button>
         </div>
@@ -642,18 +632,10 @@ watch([reportType, reportYear, reportMonth], () => {
 
       <!-- Error -->
       <div v-if="errorMessage" class="error-banner">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          width="15"
-          height="15"
-        >
-          <circle cx="12" cy="12" r="10" />
-          <line x1="12" y1="8" x2="12" y2="12" />
-          <line x1="12" y1="16" x2="12.01" y2="16" />
-        </svg>
+        <FontAwesomeIcon
+          :icon="['fas', 'circle-exclamation']"
+          class="icon-sm"
+        />
         {{ errorMessage }}
       </div>
 
@@ -689,7 +671,12 @@ watch([reportType, reportYear, reportMonth], () => {
     <!-- Loading -->
     <div v-if="reportLoading" class="panel loading-panel">
       <div class="loading-content">
-        <div class="loading-spinner"></div>
+        <FontAwesomeIcon
+          :icon="['fas', 'arrows-rotate']"
+          class="loading-spinner"
+          spin
+          size="2x"
+        />
         <p class="loading-text">Compiling report data…</p>
       </div>
     </div>
@@ -727,43 +714,23 @@ watch([reportType, reportYear, reportMonth], () => {
           :disabled="!reportData.records || reportData.records.length === 0"
           class="btn-export"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            width="15"
-            height="15"
-          >
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'download']" class="icon-sm" />
           Export CSV
         </button>
       </div>
 
-      <!-- KPI Cards -->
+      <!-- KPI Cards - WITH FONT AWESOME -->
       <div class="kpi-row">
+        <!-- Total Collected - with Peso Icon -->
         <div class="kpi-card kpi-green">
           <div class="kpi-icon">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              width="20"
-              height="20"
-            >
-              <line x1="12" y1="1" x2="12" y2="23" />
-              <path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'peso-sign']" class="icon-lg" />
           </div>
           <div>
             <p class="kpi-label">Total Collected</p>
             <p class="kpi-value">
               ₱{{
-                Number(reportData.totalAmount || 0).toLocaleString("en-US", {
+                Number(reportData.totalAmount || 0).toLocaleString("en-PH", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })
@@ -772,21 +739,10 @@ watch([reportType, reportYear, reportMonth], () => {
           </div>
         </div>
 
+        <!-- Total Transactions - with File Icon -->
         <div class="kpi-card kpi-blue">
           <div class="kpi-icon">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              width="20"
-              height="20"
-            >
-              <rect x="3" y="4" width="18" height="18" rx="2" />
-              <line x1="16" y1="2" x2="16" y2="6" />
-              <line x1="8" y1="2" x2="8" y2="6" />
-              <line x1="3" y1="10" x2="21" y2="10" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'file-lines']" class="icon-lg" />
           </div>
           <div>
             <p class="kpi-label">Total Transactions</p>
@@ -794,21 +750,10 @@ watch([reportType, reportYear, reportMonth], () => {
           </div>
         </div>
 
+        <!-- Average per Transaction - with Calculator Icon -->
         <div class="kpi-card kpi-indigo">
           <div class="kpi-icon">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              width="20"
-              height="20"
-            >
-              <path
-                d="M20 7H4a2 2 0 00-2 2v6a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"
-              />
-              <path d="M16 21V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v16" />
-            </svg>
+            <FontAwesomeIcon :icon="['fas', 'calculator']" class="icon-lg" />
           </div>
           <div>
             <p class="kpi-label">Average per Transaction</p>
@@ -817,7 +762,7 @@ watch([reportType, reportYear, reportMonth], () => {
                 reportData.totalCount > 0
                   ? Number(
                       reportData.totalAmount / reportData.totalCount,
-                    ).toLocaleString("en-US", {
+                    ).toLocaleString("en-PH", {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })
@@ -838,22 +783,13 @@ watch([reportType, reportYear, reportMonth], () => {
         class="charts-section"
       >
         <div class="charts-section-header">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            width="15"
-            height="15"
-          >
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-          </svg>
+          <FontAwesomeIcon :icon="['fas', 'chart-line']" class="icon-sm" />
           Visual Analytics
         </div>
 
         <div v-if="activeChart === 'both'" class="charts-grid">
           <div v-if="pieChartData" class="chart-card">
-            <p class="chart-title">Collection by Organization</p>
+            <p class="chart-title">Collection by College/Department</p>
             <div class="chart-canvas-wrap">
               <Pie :data="pieChartData" :options="chartOptions" />
             </div>
@@ -874,7 +810,7 @@ watch([reportType, reportYear, reportMonth], () => {
           class="chart-single-wrap"
         >
           <div class="chart-card chart-card-single">
-            <p class="chart-title">Collection by Organization</p>
+            <p class="chart-title">Collection by College/Department</p>
             <div class="chart-canvas-wrap chart-canvas-tall">
               <Pie :data="pieChartData" :options="chartOptions" />
             </div>
@@ -899,17 +835,7 @@ watch([reportType, reportYear, reportMonth], () => {
 
       <!-- Table Divider -->
       <div class="table-section-header">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          width="15"
-          height="15"
-        >
-          <path d="M3 3h18v18H3z" />
-          <path d="M3 9h18M3 15h18M9 3v18" />
-        </svg>
+        <FontAwesomeIcon :icon="['fas', 'table']" class="icon-sm" />
         Transaction Records
         <span class="record-count"
           >{{ reportData.records.length }} entries</span
@@ -932,17 +858,10 @@ watch([reportType, reportYear, reportMonth], () => {
             <tr v-if="!reportData.records || reportData.records.length === 0">
               <td colspan="5" class="empty-row">
                 <div class="empty-state">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    width="32"
-                    height="32"
-                  >
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
+                  <FontAwesomeIcon
+                    :icon="['fas', 'magnifying-glass']"
+                    class="icon-xl"
+                  />
                   <span>No records found for this period</span>
                 </div>
               </td>
@@ -955,7 +874,7 @@ watch([reportType, reportYear, reportMonth], () => {
               </td>
               <td class="td-amount">
                 ₱{{
-                  Number(extractAmount(record.amount)).toLocaleString("en-US", {
+                  Number(extractAmount(record.amount)).toLocaleString("en-PH", {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })
@@ -963,7 +882,7 @@ watch([reportType, reportYear, reportMonth], () => {
               </td>
               <td class="td-date">
                 {{
-                  new Date(record.date_created).toLocaleDateString("en-US", {
+                  new Date(record.date_created).toLocaleDateString("en-PH", {
                     year: "numeric",
                     month: "short",
                     day: "numeric",
@@ -980,18 +899,10 @@ watch([reportType, reportYear, reportMonth], () => {
     <div v-else class="panel empty-panel">
       <div class="empty-panel-inner">
         <div class="empty-icon-wrap">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            width="28"
-            height="28"
-          >
-            <path
-              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-            />
-          </svg>
+          <FontAwesomeIcon
+            :icon="['fas', 'magnifying-glass']"
+            class="icon-lg"
+          />
         </div>
         <p class="empty-title">No Report Generated</p>
         <p class="empty-body">
@@ -1653,5 +1564,72 @@ watch([reportType, reportYear, reportMonth], () => {
   margin: 0;
   max-width: 340px;
   line-height: 1.6;
+}
+/* Icon size utilities */
+.icon-sm {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-lg {
+  width: 24px;
+  height: 24px;
+}
+
+.icon-xl {
+  width: 32px;
+  height: 32px;
+}
+
+/* Update kpi-icon to handle Font Awesome properly */
+.kpi-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kpi-icon :deep(svg) {
+  width: 24px;
+  height: 24px;
+}
+
+/* Update empty-icon-wrap */
+.empty-icon-wrap {
+  width: 60px;
+  height: 60px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.empty-icon-wrap :deep(svg) {
+  width: 28px;
+  height: 28px;
+}
+
+/* Loading spinner override */
+.loading-spinner {
+  width: 36px;
+  height: 36px;
+  color: #0ea5e9;
+}
+
+.spin-icon {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

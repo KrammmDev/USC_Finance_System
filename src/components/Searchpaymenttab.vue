@@ -1,28 +1,338 @@
 <script setup>
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import ReceiptModal from "./ReceiptModal.vue";
+import ViewPaymentModal from "./ViewPaymentModal.vue";
+import UpdatePaymentModal from "./UpdatePaymentModal.vue";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
+
+// User role and permissions
+const userRole = ref("");
+const userName = ref("");
+const userId = ref(null);
+const userPermissions = ref({
+  view: true,
+  create: true,
+  update: false,
+  delete: false,
+  export: true,
+});
 
 const searchQuery = ref("");
 const searchResults = ref([]);
 const searchLoading = ref(false);
 const errorMessage = ref("");
 
-// ✅ Pagination state
+// Pagination state
 const currentPage = ref(1);
 const itemsPerPage = ref(10);
 const itemsPerPageOptions = [5, 10, 25, 50, 100];
 
-// ✅ Export state
+// Export state
 const exportLoading = ref(false);
 
-// ✅ Receipt modal state
+// Receipt modal state
 const showReceiptModal = ref(false);
 const selectedPayment = ref(null);
 
-// ✅ Computed properties for pagination
+// View Modal state
+const showViewModal = ref(false);
+const selectedViewPayment = ref(null);
+
+// Update Modal state
+const showUpdateModal = ref(false);
+const selectedUpdatePayment = ref(null);
+
+// Delete state
+const deleteConfirmDialog = ref(false);
+const paymentToDelete = ref(null);
+const deleteLoading = ref(false);
+
+// Restore state
+const showRestoreDialog = ref(false);
+const paymentToRestore = ref(null);
+const restoreLoading = ref(false);
+const showDeleted = ref(false);
+
+// Role-based computed properties
+const isSuperAdmin = computed(() => userRole.value === "superadmin");
+const isAdmin = computed(() => userRole.value === "admin");
+const isFinance = computed(() => userRole.value === "finance");
+
+// Permission-based computed properties
+const canUpdate = computed(() => {
+  if (isSuperAdmin.value || isAdmin.value) return true;
+  return userPermissions.value.update === true;
+});
+
+const canDelete = computed(() => {
+  if (isSuperAdmin.value || isAdmin.value) return true;
+  return userPermissions.value.delete === true;
+});
+
+const canExport = computed(() => {
+  if (userPermissions.value.export !== undefined) {
+    return userPermissions.value.export;
+  }
+  return true;
+});
+
+const canView = computed(() => {
+  return userPermissions.value.view || true;
+});
+
+// Get role display name
+const roleDisplay = computed(() => {
+  switch (userRole.value) {
+    case "superadmin":
+      return "Super Admin";
+    case "admin":
+      return "Admin";
+    case "finance":
+      return "Finance";
+    default:
+      return "User";
+  }
+});
+
+// Fetch user session and permissions
+const fetchUserSession = async () => {
+  try {
+    const response = await fetch(
+      "http://localhost/usc-membership/backend/get_user_session.php",
+      {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+      },
+    );
+    const data = await response.json();
+
+    if (data.success) {
+      userRole.value = data.user_role;
+      userName.value = data.username || data.full_name || "";
+      userId.value = data.user_id;
+
+      await fetchUserPermissions(data.user_id);
+    }
+  } catch (error) {
+    console.error("Error fetching user session:", error);
+    userRole.value = "finance";
+  }
+};
+
+// Fetch user permissions from backend
+const fetchUserPermissions = async (id) => {
+  try {
+    const response = await fetch(
+      `http://localhost/usc-membership/backend/get_user_permissions.php?user_id=${id}`,
+      {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+      },
+    );
+
+    const data = await response.json();
+
+    if (data.success) {
+      userPermissions.value = {
+        ...userPermissions.value,
+        ...data.permissions,
+      };
+    }
+  } catch (error) {
+    console.error("Error fetching permissions:", error);
+  }
+};
+
+// Public method to refresh permissions
+const refreshPermissions = () => {
+  if (userId.value) {
+    fetchUserPermissions(userId.value);
+  } else {
+    fetchUserSession();
+  }
+};
+
+defineExpose({
+  refreshPermissions,
+});
+
+// Toggle show deleted
+const toggleShowDeleted = () => {
+  showDeleted.value = !showDeleted.value;
+  loadRecentPayments();
+};
+
+// View functions
+const viewPayment = (payment) => {
+  selectedViewPayment.value = payment;
+  showViewModal.value = true;
+};
+
+const closeViewModal = () => {
+  showViewModal.value = false;
+  selectedViewPayment.value = null;
+};
+
+// Update functions - FIXED
+const updatePayment = (payment) => {
+  if (!canUpdate.value) {
+    alert("You don't have permission to update records");
+    return;
+  }
+  console.log("Opening update modal for payment:", payment);
+  selectedUpdatePayment.value = payment;
+  showUpdateModal.value = true;
+};
+
+const closeUpdateModal = () => {
+  console.log("Closing update modal");
+  showUpdateModal.value = false;
+  selectedUpdatePayment.value = null;
+  loadRecentPayments();
+};
+
+// Delete functions (soft delete)
+const confirmDelete = (payment) => {
+  if (!canDelete.value) {
+    alert("You don't have permission to delete records");
+    return;
+  }
+  paymentToDelete.value = payment;
+  deleteConfirmDialog.value = true;
+};
+
+const cancelDelete = () => {
+  deleteConfirmDialog.value = false;
+  paymentToDelete.value = null;
+};
+
+const softDeletePayment = async () => {
+  if (!paymentToDelete.value) return;
+
+  deleteLoading.value = true;
+
+  try {
+    const response = await fetch(
+      "http://localhost/usc-membership/backend/soft_delete_payment.php",
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          id: paymentToDelete.value.id,
+          deleted_by: userName.value || "Unknown",
+        }),
+      },
+    );
+
+    const data = await response.json();
+
+    if (data.success) {
+      if (!showDeleted.value) {
+        searchResults.value = searchResults.value.filter(
+          (p) => p.id !== paymentToDelete.value.id,
+        );
+      } else {
+        const deletedPayment = searchResults.value.find(
+          (p) => p.id === paymentToDelete.value.id,
+        );
+        if (deletedPayment) {
+          deletedPayment.deleted_at = new Date().toISOString();
+        }
+      }
+      deleteConfirmDialog.value = false;
+      paymentToDelete.value = null;
+      alert("Payment record deleted successfully");
+    } else {
+      throw new Error(data.message || "Failed to delete record");
+    }
+  } catch (error) {
+    console.error("Error deleting payment:", error);
+    alert("Failed to delete payment record. Please try again.");
+  } finally {
+    deleteLoading.value = false;
+  }
+};
+
+// RESTORE FUNCTIONS
+const confirmRestore = (payment) => {
+  paymentToRestore.value = payment;
+  showRestoreDialog.value = true;
+};
+
+const cancelRestore = () => {
+  showRestoreDialog.value = false;
+  paymentToRestore.value = null;
+};
+
+const restorePayment = async () => {
+  if (!paymentToRestore.value) return;
+
+  restoreLoading.value = true;
+
+  try {
+    const response = await fetch(
+      "http://localhost/usc-membership/backend/restore_payment.php",
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          id: paymentToRestore.value.id,
+          restored_by: userName.value || "Unknown",
+        }),
+      },
+    );
+
+    const data = await response.json();
+
+    if (data.success) {
+      if (showDeleted.value) {
+        const index = searchResults.value.findIndex(
+          (p) => p.id === paymentToRestore.value.id,
+        );
+        if (index !== -1) {
+          searchResults.value[index] = {
+            ...searchResults.value[index],
+            deleted_at: null,
+          };
+          searchResults.value = [...searchResults.value];
+        }
+      } else {
+        searchResults.value = searchResults.value.filter(
+          (p) => p.id !== paymentToRestore.value.id,
+        );
+      }
+
+      showRestoreDialog.value = false;
+      paymentToRestore.value = null;
+      alert("✅ Payment record restored successfully");
+    } else {
+      throw new Error(data.message || "Failed to restore record");
+    }
+  } catch (error) {
+    console.error("Error restoring payment:", error);
+    alert("❌ Failed to restore payment record: " + error.message);
+  } finally {
+    restoreLoading.value = false;
+  }
+};
+
+// Computed properties for pagination
 const totalItems = computed(() => searchResults.value.length);
 const totalPages = computed(() =>
   Math.ceil(totalItems.value / itemsPerPage.value),
@@ -43,7 +353,7 @@ const endItem = computed(() => {
   return Math.min(currentPage.value * itemsPerPage.value, totalItems.value);
 });
 
-// ✅ Pagination methods
+// Pagination methods
 const changePage = (page) => {
   if (page >= 1 && page <= totalPages.value) {
     currentPage.value = page;
@@ -67,7 +377,7 @@ const prevPage = () => {
   }
 };
 
-// Get visible page numbers (show max 5 pages)
+// Get visible page numbers
 const visiblePages = computed(() => {
   const delta = 2;
   const range = [];
@@ -105,9 +415,10 @@ const loadRecentPayments = async () => {
   currentPage.value = 1;
 
   try {
-    const url = "http://localhost/usc-membership/backend/search_payments.php";
+    const url = `http://localhost/usc-membership/backend/search_payments.php?show_deleted=${showDeleted.value}`;
     const response = await fetch(url, {
       method: "GET",
+      credentials: "include",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -118,6 +429,9 @@ const loadRecentPayments = async () => {
     const data = await response.json();
     if (data.success) {
       searchResults.value = data.data || [];
+      if (data.user_role) {
+        userRole.value = data.user_role;
+      }
     } else {
       throw new Error(data.message || "Failed to load records");
     }
@@ -139,9 +453,13 @@ const searchPayments = async () => {
   currentPage.value = 1;
 
   try {
-    const url = `http://localhost/usc-membership/backend/search_payments.php?q=${encodeURIComponent(searchQuery.value)}`;
+    const url = `http://localhost/usc-membership/backend/search_payments.php?q=${encodeURIComponent(
+      searchQuery.value,
+    )}&show_deleted=${showDeleted.value}`;
+
     const response = await fetch(url, {
       method: "GET",
+      credentials: "include",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -150,12 +468,17 @@ const searchPayments = async () => {
     if (!response.ok)
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     const data = await response.json();
+
     if (data.success) {
       searchResults.value = data.data || [];
+      if (data.user_role) {
+        userRole.value = data.user_role;
+      }
     } else {
       throw new Error(data.message || "Search failed");
     }
   } catch (error) {
+    console.error("Error searching payments:", error);
     errorMessage.value = error.message;
     searchResults.value = [];
   } finally {
@@ -168,7 +491,7 @@ const clearSearch = () => {
   loadRecentPayments();
 };
 
-// ✅ Export functions
+// Export functions
 const formatDateForExport = (dateString) => {
   if (!dateString) return "—";
   return new Date(dateString).toLocaleDateString("en-PH", {
@@ -180,7 +503,6 @@ const formatDateForExport = (dateString) => {
 
 const formatAmountForPDF = (amount) => {
   if (!amount) return "PHP 0.00";
-  // Use "PHP" instead of peso sign to avoid encoding issues
   const numAmount = Number(amount);
   return `PHP ${numAmount.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
 };
@@ -203,14 +525,19 @@ const prepareExportData = () => {
     Section: item.section || "—",
     "Processed By": item.processed_by || "Unknown",
     Date: formatDateForExport(item.date_created),
+    Status: item.deleted_at ? "Deleted" : "Active",
   }));
 };
 
 const exportToPDF = () => {
+  if (!canExport.value) {
+    alert("You don't have permission to export data");
+    return;
+  }
+
   exportLoading.value = true;
 
   try {
-    // Create PDF with proper dimensions for A4 landscape
     const doc = new jsPDF({
       orientation: "landscape",
       unit: "mm",
@@ -219,7 +546,6 @@ const exportToPDF = () => {
       hotfix: true,
     });
 
-    // Set margins (left, top, right)
     const margins = {
       left: 10,
       right: 10,
@@ -227,13 +553,10 @@ const exportToPDF = () => {
       bottom: 15,
     };
 
-    // Page width in mm (A4 landscape = 297mm)
     const pageWidth = doc.internal.pageSize.width;
 
-    // Set font
     doc.setFont("helvetica", "normal");
 
-    // Add header section
     doc.setFontSize(14);
     doc.setTextColor(22, 163, 74);
     doc.text("USC MEMBERSHIP SYSTEM", margins.left, margins.top - 5);
@@ -242,7 +565,6 @@ const exportToPDF = () => {
     doc.setTextColor(0, 0, 0);
     doc.text("Payment Records Report", margins.left, margins.top + 3);
 
-    // Add generation info
     doc.setFontSize(9);
     doc.setTextColor(100, 116, 139);
     const dateStr = new Date().toLocaleDateString("en-PH", {
@@ -253,12 +575,13 @@ const exportToPDF = () => {
       minute: "2-digit",
     });
     doc.text(
-      `Generated on: ${dateStr}`,
-      pageWidth - margins.right - 50,
+      `Generated on: ${dateStr} by: ${userName.value || "Unknown"} (${
+        roleDisplay.value
+      })`,
+      pageWidth - margins.right - 70,
       margins.top - 2,
     );
 
-    // Add search query if any
     let startY = margins.top + 12;
     if (searchQuery.value) {
       doc.setTextColor(22, 163, 74);
@@ -266,17 +589,21 @@ const exportToPDF = () => {
       startY += 5;
     }
 
-    // Add record count
+    if (showDeleted.value) {
+      doc.setTextColor(220, 38, 38);
+      doc.text("Showing deleted records", margins.left, startY);
+      startY += 5;
+    }
+
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(10);
     doc.text(`Total Records: ${totalItems.value}`, margins.left, startY);
     startY += 8;
 
-    // Prepare table data with proper formatting
     const tableData = searchResults.value.map((item) => [
       item.id.toString(),
       item.reference_number || "—",
-      (item.officer_name || "—").substring(0, 20), // Limit length
+      (item.officer_name || "—").substring(0, 20),
       (item.organization || "—").substring(0, 15),
       (item.college_department || "N/A").substring(0, 10),
       formatAmountForPDF(item.amount),
@@ -284,22 +611,23 @@ const exportToPDF = () => {
       (item.section || "—").substring(0, 8),
       (item.processed_by || "Unknown").substring(0, 12),
       formatDateForExport(item.date_created),
+      item.deleted_at ? "Deleted" : "Active",
     ]);
 
     const columnWidths = {
-      0: 12, // ID
-      1: 35, // Reference No.
-      2: 38, // Remitter
-      3: 34, // Organization
-      4: 28, // College
-      5: 30, // Amount
-      6: 18, // Students
-      7: 18, // Section
-      8: 32, // Processed By
-      9: 32, // Date
+      0: 12,
+      1: 35,
+      2: 38,
+      3: 34,
+      4: 28,
+      5: 30,
+      6: 18,
+      7: 18,
+      8: 32,
+      9: 32,
+      10: 20,
     };
 
-    // Generate table with optimal spacing
     autoTable(doc, {
       head: [
         [
@@ -313,6 +641,7 @@ const exportToPDF = () => {
           "Section",
           "Processed By",
           "Date",
+          "Status",
         ],
       ],
       body: tableData,
@@ -352,32 +681,26 @@ const exportToPDF = () => {
         7: { cellWidth: columnWidths[7], halign: "left" },
         8: { cellWidth: columnWidths[8], halign: "left" },
         9: { cellWidth: columnWidths[9], halign: "left" },
+        10: { cellWidth: columnWidths[10], halign: "center" },
       },
       margin: { left: 10, right: 10, top: 20, bottom: 15 },
-      tableWidth: 277,
+      tableWidth: 297,
       tableLineColor: [200, 200, 200],
       tableLineWidth: 0.2,
       didDrawPage: (data) => {
-        // Add footer with page number and timestamp
         doc.setFontSize(7);
         doc.setTextColor(150, 150, 150);
-
-        // Left footer - timestamp
         doc.text(
           `Generated: ${new Date().toLocaleString()}`,
           margins.left,
           doc.internal.pageSize.height - 8,
         );
-
-        // Center footer - page number
         doc.text(
           `Page ${data.pageNumber} of ${doc.internal.pages.length - 1}`,
           pageWidth / 2,
           doc.internal.pageSize.height - 8,
           { align: "center" },
         );
-
-        // Right footer - USC Membership System
         doc.text(
           "USC Membership System",
           pageWidth - margins.right,
@@ -387,68 +710,50 @@ const exportToPDF = () => {
       },
     });
 
-    // ===== ADD SIGNATORIES SECTION =====
-    // Get the final Y position after the table
     const finalY = doc.lastAutoTable.finalY + 15;
 
-    // Add signature section
     doc.setDrawColor(200, 200, 200);
     doc.setLineWidth(0.5);
-
     doc.setFontSize(10);
     doc.setTextColor(100, 100, 100);
 
-    // First row - Two signatures side by side
     const sigY1 = finalY + 15;
     const leftPos = pageWidth / 3;
     const rightPos = (pageWidth / 3) * 2;
 
-    // Prepared by (left) with name and position
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
     doc.text("_____________________", leftPos, sigY1, { align: "center" });
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
     doc.text("Prepared by:", leftPos, sigY1 + 5, { align: "center" });
-
-    // NAME - Mr. John Paul Lagumbay
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
     doc.text("Mr. John Paul Lagumbay", leftPos, sigY1 + 10, {
       align: "center",
     });
-
-    // POSITION - CBA Councilor (smaller font, lighter color)
     doc.setFontSize(7);
     doc.setTextColor(100, 100, 100);
     doc.text("CBA Councilor, Chairperson", leftPos, sigY1 + 14, {
       align: "center",
     });
 
-    // Reviewed by (right) with name and position
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
     doc.text("_____________________", rightPos, sigY1, { align: "center" });
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
     doc.text("Reviewed by:", rightPos, sigY1 + 5, { align: "center" });
-
-    // NAME
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
     doc.text("Ms. Aeshan Mikaela E. Bautista", rightPos, sigY1 + 10, {
       align: "center",
     });
-
-    // POSITION
     doc.setFontSize(7);
     doc.setTextColor(100, 100, 100);
     doc.text("Student Regent", rightPos, sigY1 + 14, { align: "center" });
 
-    // Second row - One signature centered (Approved by)
     const sigY2 = finalY + 50;
-
-    // Approved by (centered) with name and position
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
     doc.text("_____________________", pageWidth / 2, sigY2, {
@@ -457,38 +762,21 @@ const exportToPDF = () => {
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
     doc.text("Approved by:", pageWidth / 2, sigY2 + 5, { align: "center" });
-
-    // NAME
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
     doc.text("Ms. Karen N. Ponce", pageWidth / 2, sigY2 + 10, {
       align: "center",
     });
-
-    // POSITION
     doc.setFontSize(7);
     doc.setTextColor(100, 100, 100);
     doc.text("USC Adviser", pageWidth / 2, sigY2 + 14, { align: "center" });
 
-    // Optional: Add received by at the very bottom if needed
-    // const sigY3 = finalY + 75;
-    // doc.text("_____________________", pageWidth / 2, sigY3, { align: "center" });
-    // doc.setFontSize(8);
-    // doc.setTextColor(150, 150, 150);
-    // doc.text("Received by:", pageWidth / 2, sigY3 + 5, { align: "center" });
-    // doc.setFontSize(9);
-    // doc.setTextColor(0, 0, 0);
-    // doc.text("(Remitter)", pageWidth / 2, sigY3 + 10, { align: "center" });
-
-    // ===== END SIGNATORIES SECTION =====
-
-    // Save PDF
     const sanitizedQuery = searchQuery.value
       ? searchQuery.value.replace(/[^a-z0-9]/gi, "_")
       : "";
     const filename = `USC-Payments_${new Date().toISOString().split("T")[0]}${
       sanitizedQuery ? `_${sanitizedQuery}` : ""
-    }.pdf`;
+    }${showDeleted.value ? "_with_deleted" : ""}.pdf`;
 
     doc.save(filename);
   } catch (error) {
@@ -500,42 +788,43 @@ const exportToPDF = () => {
 };
 
 const exportToExcel = () => {
+  if (!canExport.value) {
+    alert("You don't have permission to export data");
+    return;
+  }
+
   exportLoading.value = true;
 
   try {
     const exportData = prepareExportData();
 
-    // Create worksheet
     const ws = XLSX.utils.json_to_sheet(exportData);
 
-    // Set column widths
     const colWidths = [
-      { wch: 8 }, // ID
-      { wch: 15 }, // Reference No.
-      { wch: 20 }, // Remitter
-      { wch: 20 }, // Organization
-      { wch: 18 }, // College/Dept.
-      { wch: 15 }, // Amount
-      { wch: 10 }, // Students
-      { wch: 12 }, // Section
-      { wch: 15 }, // Processed By
-      { wch: 15 }, // Date
+      { wch: 8 },
+      { wch: 15 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 15 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 10 },
     ];
     ws["!cols"] = colWidths;
 
-    // Create workbook
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Payment Records");
 
-    // Generate filename
     const sanitizedQuery = searchQuery.value
       ? searchQuery.value.replace(/[^a-z0-9]/gi, "_")
       : "";
     const filename = `USC-Payments_${new Date().toISOString().split("T")[0]}${
       sanitizedQuery ? `_search-${sanitizedQuery}` : ""
-    }.xlsx`;
+    }${showDeleted.value ? "_with_deleted" : ""}.xlsx`;
 
-    // Save file
     XLSX.writeFile(wb, filename);
   } catch (error) {
     console.error("Error generating Excel:", error);
@@ -545,7 +834,7 @@ const exportToExcel = () => {
   }
 };
 
-// ✅ Receipt modal functions
+// Receipt modal functions
 const openReceipt = (payment) => {
   selectedPayment.value = payment;
   showReceiptModal.value = true;
@@ -560,7 +849,18 @@ const printReceipt = (payment) => {
   console.log("Printing receipt for:", payment);
 };
 
+// WATCHERS
+watch(
+  () => userPermissions.value,
+  (newPerms) => {
+    console.log("Permissions changed, UI will update:", newPerms);
+  },
+  { deep: true },
+);
+
+// Lifecycle hooks
 onMounted(() => {
+  fetchUserSession();
   loadRecentPayments();
 });
 </script>
@@ -575,6 +875,63 @@ onMounted(() => {
           <h2 class="panel-title">Payment Records</h2>
         </div>
         <div class="header-actions">
+          <!-- Role Badge -->
+          <span v-if="userRole" class="role-badge" :class="userRole">
+            <svg
+              class="icon"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                v-if="isSuperAdmin"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0zm6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+              />
+              <path
+                v-else-if="isAdmin"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
+              />
+              <path
+                v-else
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"
+              />
+            </svg>
+            {{ roleDisplay }}
+          </span>
+
+          <!-- SHOW DELETED TOGGLE - Only for SuperAdmin -->
+          <div v-if="isSuperAdmin" class="toggle-container">
+            <button
+              class="toggle-btn"
+              :class="{ active: showDeleted }"
+              @click="toggleShowDeleted"
+            >
+              <svg
+                class="icon"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                />
+              </svg>
+              {{ showDeleted ? "Showing Deleted" : "Show Deleted" }}
+            </button>
+          </div>
+
           <button v-if="searchQuery" @click="clearSearch" class="clear-btn">
             <svg
               class="icon"
@@ -596,8 +953,10 @@ onMounted(() => {
           <div class="export-group">
             <button
               @click="exportToPDF"
-              :disabled="exportLoading || totalItems === 0"
+              :disabled="exportLoading || totalItems === 0 || !canExport"
               class="export-btn pdf-btn"
+              :class="{ 'permission-denied': !canExport }"
+              :title="!canExport ? 'You don\'t have permission to export' : ''"
             >
               <svg v-if="exportLoading" class="spin icon" viewBox="0 0 24 24">
                 <circle
@@ -633,8 +992,10 @@ onMounted(() => {
             </button>
             <button
               @click="exportToExcel"
-              :disabled="exportLoading || totalItems === 0"
+              :disabled="exportLoading || totalItems === 0 || !canExport"
               class="export-btn excel-btn"
+              :class="{ 'permission-denied': !canExport }"
+              :title="!canExport ? 'You don\'t have permission to export' : ''"
             >
               <svg v-if="exportLoading" class="spin icon" viewBox="0 0 24 24">
                 <circle
@@ -764,6 +1125,9 @@ onMounted(() => {
               matching <em>"{{ searchQuery }}"</em>
             </template>
             <template v-else> — most recent </template>
+            <span v-if="showDeleted" class="deleted-label"
+              >(including deleted)</span
+            >
           </span>
         </div>
         <div class="table-divider"></div>
@@ -783,13 +1147,14 @@ onMounted(() => {
               <th>Section</th>
               <th>Processed By</th>
               <th>Date</th>
+              <th>Status</th>
               <th class="center">Actions</th>
             </tr>
           </thead>
           <tbody>
             <!-- Loading -->
             <tr v-if="searchLoading">
-              <td colspan="11" class="state-cell">
+              <td colspan="12" class="state-cell">
                 <div class="state-inner">
                   <svg class="spin state-icon" viewBox="0 0 24 24">
                     <circle
@@ -814,7 +1179,7 @@ onMounted(() => {
 
             <!-- Empty -->
             <tr v-else-if="totalItems === 0">
-              <td colspan="11" class="state-cell">
+              <td colspan="12" class="state-cell">
                 <div class="state-inner col">
                   <svg
                     class="empty-icon"
@@ -844,6 +1209,7 @@ onMounted(() => {
               v-for="result in paginatedResults"
               :key="result.id"
               class="data-row"
+              :class="{ 'deleted-row': result.deleted_at }"
             >
               <td>
                 <span class="id-badge">{{ result.id }}</span>
@@ -903,9 +1269,20 @@ onMounted(() => {
                     : "—"
                 }}
               </td>
+              <td>
+                <span v-if="result.deleted_at" class="status-badge deleted">
+                  Deleted
+                </span>
+                <span v-else class="status-badge active">Active</span>
+              </td>
               <td class="center">
                 <div class="action-group">
-                  <button class="action-btn view-btn">
+                  <!-- View Button - Always visible -->
+                  <button
+                    class="action-btn view-btn"
+                    @click="viewPayment(result)"
+                    title="View details"
+                  >
                     <svg
                       class="icon"
                       fill="none"
@@ -928,9 +1305,59 @@ onMounted(() => {
                     </svg>
                     View
                   </button>
+
+                  <!-- RESTORE BUTTON - Only for deleted records and SuperAdmin -->
                   <button
+                    v-if="result.deleted_at && isSuperAdmin"
+                    class="action-btn restore-btn"
+                    @click="confirmRestore(result)"
+                    title="Restore record"
+                  >
+                    <svg
+                      class="icon"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="2"
+                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                      />
+                    </svg>
+                    Restore
+                  </button>
+
+                  <!-- Update Button - Only for active records and if user has permission -->
+                  <button
+                    v-if="!result.deleted_at && canUpdate"
+                    class="action-btn update-btn"
+                    @click="updatePayment(result)"
+                    title="Update record"
+                  >
+                    <svg
+                      class="icon"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.5"
+                        d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                      />
+                    </svg>
+                    Update
+                  </button>
+
+                  <!-- Receipt Button - Only for active records -->
+                  <button
+                    v-if="!result.deleted_at"
                     class="action-btn receipt-btn"
                     @click="openReceipt(result)"
+                    title="View receipt"
                   >
                     <svg
                       class="icon"
@@ -948,6 +1375,29 @@ onMounted(() => {
                     </svg>
                     Receipt
                   </button>
+
+                  <!-- Delete Button - Only for active records and if user has permission -->
+                  <button
+                    v-if="!result.deleted_at && canDelete"
+                    class="action-btn delete-btn"
+                    @click="confirmDelete(result)"
+                    title="Delete record (soft delete)"
+                  >
+                    <svg
+                      class="icon"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.5"
+                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                      />
+                    </svg>
+                    Delete
+                  </button>
                 </div>
               </td>
             </tr>
@@ -962,7 +1412,6 @@ onMounted(() => {
         </div>
 
         <div class="pagination-controls">
-          <!-- Items per page selector -->
           <div class="items-per-page">
             <span class="items-label">Show:</span>
             <select
@@ -980,7 +1429,6 @@ onMounted(() => {
             </select>
           </div>
 
-          <!-- Page navigation -->
           <div class="page-nav">
             <button
               @click="prevPage"
@@ -1046,6 +1494,242 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Delete Confirmation Dialog -->
+    <div
+      v-if="deleteConfirmDialog"
+      class="modal-overlay"
+      @click.self="cancelDelete"
+    >
+      <div class="modal-dialog delete-modal">
+        <div class="modal-header">
+          <h3>Confirm Delete</h3>
+          <button class="close-btn" @click="cancelDelete">
+            <svg
+              class="icon"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <div class="delete-warning">
+            <svg
+              class="warning-icon"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+              />
+            </svg>
+            <p class="warning-text">
+              Are you sure you want to delete this payment record?
+              <span class="warning-sub"
+                >This action can be undone by an administrator.</span
+              >
+            </p>
+          </div>
+
+          <div class="record-details">
+            <p>
+              <strong>Reference No.:</strong>
+              {{ paymentToDelete?.reference_number }}
+            </p>
+            <p>
+              <strong>Remitter:</strong> {{ paymentToDelete?.officer_name }}
+            </p>
+            <p>
+              <strong>Amount:</strong> ₱{{
+                Number(paymentToDelete?.amount || 0).toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })
+              }}
+            </p>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button
+            class="cancel-btn"
+            @click="cancelDelete"
+            :disabled="deleteLoading"
+          >
+            Cancel
+          </button>
+          <button
+            class="delete-confirm-btn"
+            @click="softDeletePayment"
+            :disabled="deleteLoading"
+          >
+            <svg v-if="deleteLoading" class="spin icon" viewBox="0 0 24 24">
+              <circle
+                class="track"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="3"
+                fill="none"
+              />
+              <path
+                class="fill"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+              />
+            </svg>
+            {{ deleteLoading ? "Deleting..." : "Yes, Delete Record" }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- RESTORE CONFIRMATION DIALOG -->
+    <div
+      v-if="showRestoreDialog"
+      class="modal-overlay"
+      @click.self="cancelRestore"
+    >
+      <div class="modal-dialog restore-modal">
+        <div class="modal-header">
+          <h3>Confirm Restore</h3>
+          <button class="close-btn" @click="cancelRestore">
+            <svg
+              class="icon"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          <div class="restore-warning">
+            <svg
+              class="warning-icon"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
+            <p class="warning-text">
+              Are you sure you want to restore this payment record?
+              <span class="warning-sub"
+                >This will make it visible again in reports and
+                statistics.</span
+              >
+            </p>
+          </div>
+
+          <div class="record-details">
+            <p>
+              <strong>Reference No.:</strong>
+              {{ paymentToRestore?.reference_number }}
+            </p>
+            <p>
+              <strong>Remitter:</strong> {{ paymentToRestore?.officer_name }}
+            </p>
+            <p>
+              <strong>Amount:</strong> ₱{{
+                Number(paymentToRestore?.amount || 0).toLocaleString("en-PH", {
+                  minimumFractionDigits: 2,
+                })
+              }}
+            </p>
+            <p v-if="paymentToRestore?.deleted_at">
+              <strong>Deleted on:</strong>
+              {{
+                new Date(paymentToRestore.deleted_at).toLocaleDateString(
+                  "en-PH",
+                  {
+                    year: "numeric",
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  },
+                )
+              }}
+            </p>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button
+            class="cancel-btn"
+            @click="cancelRestore"
+            :disabled="restoreLoading"
+          >
+            Cancel
+          </button>
+          <button
+            class="restore-confirm-btn"
+            @click="restorePayment"
+            :disabled="restoreLoading"
+          >
+            <svg v-if="restoreLoading" class="spin icon" viewBox="0 0 24 24">
+              <circle
+                class="track"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                stroke-width="3"
+                fill="none"
+              />
+              <path
+                class="fill"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+              />
+            </svg>
+            {{ restoreLoading ? "Restoring..." : "Yes, Restore Record" }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- View Modal -->
+    <ViewPaymentModal
+      :show="showViewModal"
+      :payment-data="selectedViewPayment"
+      @close="closeViewModal"
+      @print="openReceipt"
+    />
+
+    <!-- Update Modal - ADDED HERE -->
+    <UpdatePaymentModal
+      :show="showUpdateModal"
+      :payment-data="selectedUpdatePayment"
+      @close="closeUpdateModal"
+      @update-success="loadRecentPayments"
+    />
+
     <!-- Receipt Modal -->
     <ReceiptModal
       :show="showReceiptModal"
@@ -1059,7 +1743,6 @@ onMounted(() => {
 <style scoped>
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap");
 
-/* Add this with the other badge styles */
 .id-badge {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1072,7 +1755,343 @@ onMounted(() => {
   text-align: center;
 }
 
-/* ─── Tokens ─────────────────────────────────────────────── */
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 20px;
+  letter-spacing: 0.3px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.role-badge.superadmin {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.role-badge.admin {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: white;
+}
+
+.role-badge.finance {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+}
+
+.role-badge .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.update-btn {
+  color: #2563eb;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.update-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.delete-btn {
+  color: #dc2626;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+.delete-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.restore-btn {
+  color: #f59e0b;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+.restore-btn:hover {
+  background: #fef3c7;
+  border-color: #fbbf24;
+}
+
+.permission-denied {
+  opacity: 0.5;
+  cursor: not-allowed !important;
+  pointer-events: none;
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+  animation: fadeIn 0.2s ease;
+}
+
+.modal-dialog {
+  background: white;
+  border-radius: 16px;
+  width: 90%;
+  max-width: 450px;
+  box-shadow:
+    0 20px 25px -5px rgba(0, 0, 0, 0.1),
+    0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  animation: slideUp 0.3s ease;
+  overflow: hidden;
+}
+
+.delete-modal .modal-header,
+.restore-modal .modal-header {
+  padding: 20px 24px;
+  border-bottom: 1px solid #fecaca;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.delete-modal .modal-header {
+  background: #fef2f2;
+}
+.restore-modal .modal-header {
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+}
+
+.delete-modal .modal-header h3 {
+  color: #991b1b;
+}
+.restore-modal .modal-header h3 {
+  color: #b45309;
+}
+
+.modal-header h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.close-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+.delete-modal .close-btn {
+  color: #991b1b;
+}
+.restore-modal .close-btn {
+  color: #b45309;
+}
+.close-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.modal-body {
+  padding: 24px;
+}
+
+.delete-warning,
+.restore-warning {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.warning-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.delete-warning .warning-icon {
+  color: #dc2626;
+}
+.restore-warning .warning-icon {
+  color: #f59e0b;
+}
+
+.warning-text {
+  font-size: 14px;
+  color: #1f2937;
+  margin: 0;
+}
+
+.warning-sub {
+  display: block;
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 4px;
+}
+
+.record-details {
+  background: #f9fafb;
+  padding: 16px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.record-details p {
+  margin: 6px 0;
+  color: #374151;
+}
+
+.record-details strong {
+  color: #111827;
+  min-width: 100px;
+  display: inline-block;
+}
+
+.modal-footer {
+  padding: 16px 24px;
+  background: #f9fafb;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.cancel-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.cancel-btn:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+
+.delete-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: white;
+  background: #dc2626;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.delete-confirm-btn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+.delete-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.restore-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: white;
+  background: #f59e0b;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.restore-confirm-btn:hover:not(:disabled) {
+  background: #d97706;
+}
+.restore-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toggle-container {
+  margin-right: 8px;
+}
+
+.toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b5563;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.toggle-btn:hover {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+
+.toggle-btn.active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: white;
+}
+
+.toggle-btn.active:hover {
+  background: #b91c1c;
+}
+
+.deleted-row {
+  background: #fff5f5;
+  opacity: 0.8;
+}
+
+.deleted-row:hover {
+  background: #fee2e2 !important;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.status-badge.active {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-badge.deleted {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.deleted-label {
+  font-size: 11px;
+  color: #dc2626;
+  font-weight: 500;
+  margin-left: 5px;
+  background: #fee2e2;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
 .payments-wrapper {
   --green-700: #15803d;
   --green-600: #16a34a;
@@ -1097,7 +2116,6 @@ onMounted(() => {
   --font-mono: "DM Mono", monospace;
 }
 
-/* ─── Wrapper ────────────────────────────────────────────── */
 .payments-wrapper {
   font-family: var(--font-body);
   color: var(--text-primary);
@@ -1105,12 +2123,11 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 24px;
+  padding: 4px 0;
   min-height: 100%;
   box-sizing: border-box;
 }
 
-/* ─── Search Panel ───────────────────────────────────────── */
 .search-panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1164,6 +2181,7 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .clear-btn {
@@ -1216,23 +2234,25 @@ onMounted(() => {
 }
 
 .pdf-btn {
-  color: #dc2626;
-  background: #fef2f2;
+  color: #ffffff;
+  background: #dc2626;
   border-color: #fecaca;
 }
 .pdf-btn:hover:not(:disabled) {
-  background: #fee2e2;
+  background: #fc000046;
   border-color: #fca5a5;
+  color: #dc2626;
 }
 
 .excel-btn {
-  color: #16a34a;
-  background: #f0fdf4;
+  color: #ffffff;
+  background: #16a34a;
   border-color: #dcfce7;
 }
 .excel-btn:hover:not(:disabled) {
   background: #dcfce7;
   border-color: #86efac;
+  color: #16a34a;
 }
 
 .search-row {
@@ -1317,7 +2337,6 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-/* ─── Error ──────────────────────────────────────────────── */
 .error-banner {
   display: flex;
   align-items: center;
@@ -1331,7 +2350,6 @@ onMounted(() => {
   color: var(--red-fg);
 }
 
-/* ─── Table Panel ────────────────────────────────────────── */
 .table-panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1372,7 +2390,6 @@ onMounted(() => {
   background: var(--border-light);
 }
 
-/* ─── Table ──────────────────────────────────────────────── */
 .table-scroll {
   overflow-x: auto;
 }
@@ -1421,7 +2438,6 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* ─── Cell Variants ──────────────────────────────────────── */
 .ref-badge {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1482,11 +2498,11 @@ onMounted(() => {
   font-size: 12px;
 }
 
-/* ─── Actions ────────────────────────────────────────────── */
 .action-group {
   display: flex;
   gap: 5px;
   justify-content: center;
+  flex-wrap: wrap;
 }
 
 .action-btn {
@@ -1521,7 +2537,6 @@ onMounted(() => {
   border-color: #bbf7d0;
 }
 
-/* ─── State Cells ────────────────────────────────────────── */
 .state-cell {
   padding: 52px 24px !important;
   text-align: center;
@@ -1559,7 +2574,6 @@ onMounted(() => {
   margin: 0;
 }
 
-/* ─── Pagination Styles ──────────────────────────────────── */
 .pagination-wrapper {
   padding: 16px 24px;
   border-top: 1px solid var(--border-light);
@@ -1697,7 +2711,6 @@ onMounted(() => {
   cursor: default;
 }
 
-/* ─── Icons ──────────────────────────────────────────────── */
 .icon {
   width: 14px;
   height: 14px;
@@ -1709,7 +2722,6 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-/* ─── Spinner ────────────────────────────────────────────── */
 .spin {
   animation: rotate 0.75s linear infinite;
 }
@@ -1720,7 +2732,35 @@ onMounted(() => {
   opacity: 0.8;
 }
 
-/* ─── Responsive Adjustments ─────────────────────────────── */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (max-width: 768px) {
   .pagination-controls {
     flex-direction: column;
@@ -1738,14 +2778,70 @@ onMounted(() => {
     justify-content: center;
     margin: 8px 0;
   }
+
+  .action-group {
+    flex-direction: column;
+  }
+
+  .action-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .header-actions {
+    flex-wrap: wrap;
+  }
+
+  .toggle-container {
+    width: 100%;
+    margin-right: 0;
+    margin-bottom: 8px;
+  }
+
+  .toggle-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+/* Add these styles sa iyong style section */
+.restore-modal .modal-header {
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
 }
 
-@keyframes rotate {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.restore-modal .modal-header h3 {
+  color: #b45309;
+}
+
+.restore-modal .close-btn {
+  color: #b45309;
+}
+
+.restore-warning .warning-icon {
+  color: #f59e0b;
+}
+
+.restore-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: white;
+  background: #f59e0b;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.restore-confirm-btn:hover:not(:disabled) {
+  background: #d97706;
+}
+
+.restore-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>
