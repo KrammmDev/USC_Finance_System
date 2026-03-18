@@ -12,23 +12,38 @@ import {
   Legend,
   ArcElement,
   Filler,
+  BarElement,
+  RadialLinearScale,
 } from "chart.js";
-import { Line, Pie } from "vue-chartjs";
+import { Line, Pie, Bar, Radar } from "vue-chartjs";
+import html2canvas from "html2canvas";
+import jsPDF from "jspdf";
 
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { library } from "@fortawesome/fontawesome-svg-core";
 import {
-  faPesoSign, // Para sa Total Collected (MAY PESO SIGN!)
-  faFileLines, // Para sa Total Transactions
-  faCalculator, // Para sa Average
-  faChartLine, // Para sa charts section
-  faTable, // Para sa table section
-  faDownload, // Para sa export button
-  faMagnifyingGlass, // Para sa no records
-  faCircleExclamation, // Para sa error
-  faSliders, // Para sa controls
-  faChevronDown, // Para sa select dropdowns
-  faArrowsRotate, // Para sa loading spinner
+  faPesoSign,
+  faFileLines,
+  faCalculator,
+  faChartLine,
+  faTable,
+  faDownload,
+  faMagnifyingGlass,
+  faCircleExclamation,
+  faSliders,
+  faChevronDown,
+  faArrowsRotate,
+  faCalendarDays,
+  faTrophy,
+  faChartGantt,
+  faChartSimple,
+  faDiagramProject,
+  faChartPie,
+  faChevronLeft,
+  faChevronRight,
+  faFilePdf,
+  faPrint,
+  faEnvelope,
 } from "@fortawesome/free-solid-svg-icons";
 
 // Add icons to library
@@ -44,6 +59,17 @@ library.add(
   faSliders,
   faChevronDown,
   faArrowsRotate,
+  faCalendarDays,
+  faTrophy,
+  faChartGantt,
+  faChartSimple,
+  faDiagramProject,
+  faChartPie,
+  faChevronLeft,
+  faChevronRight,
+  faFilePdf,
+  faPrint,
+  faEnvelope,
 );
 
 // Register ChartJS components
@@ -57,6 +83,8 @@ ChartJS.register(
   Legend,
   ArcElement,
   Filler,
+  BarElement,
+  RadialLinearScale,
 );
 
 const months = [
@@ -89,41 +117,50 @@ const reportYear = ref(new Date().getFullYear());
 const reportMonth = ref(new Date().getMonth() + 1);
 const reportData = ref(null);
 const reportLoading = ref(false);
-const activeChart = ref("both");
+const activeChart = ref("pie");
 const showCharts = ref(true);
 const errorMessage = ref("");
+const pdfGenerating = ref(false);
 
+// Week navigation
+const weekOffset = ref(0);
+const currentWeekInfo = ref({
+  start: "",
+  end: "",
+  year: 0,
+  hasData: false,
+});
+
+// Chart data refs
 const pieChartData = ref(null);
 const lineChartData = ref(null);
+const weekdayChartData = ref(null);
+const topOrgsChartData = ref(null);
+const cumulativeChartData = ref(null);
+const histogramChartData = ref(null);
+const radarChartData = ref(null);
+
+// PDF generation ref
+const reportContentRef = ref(null);
 
 // Helper function to extract amount from any format
 const extractAmount = (amount) => {
   if (amount === null || amount === undefined) return 0;
-
-  // If it's already a number
   if (typeof amount === "number") return amount;
-
-  // If it's a string
   if (typeof amount === "string") {
     const parsed = parseFloat(amount);
     return isNaN(parsed) ? 0 : parsed;
   }
-
-  // If it's an object
   if (typeof amount === "object") {
-    // Try common property names
     if (amount.value !== undefined) return parseFloat(amount.value) || 0;
     if (amount.amount !== undefined) return parseFloat(amount.amount) || 0;
     if (amount.total !== undefined) return parseFloat(amount.total) || 0;
     if (amount.raw !== undefined) return parseFloat(amount.raw) || 0;
-
-    // If it has a toString method that returns a number
     if (amount.toString) {
       const parsed = parseFloat(amount.toString());
       if (!isNaN(parsed)) return parsed;
     }
   }
-
   return 0;
 };
 
@@ -151,14 +188,18 @@ const chartOptions = {
         label: function (context) {
           let label = context.dataset.label || "";
           if (label) label += ": ";
-          // Fix: use context.parsed.y for line chart, context.parsed for pie
           const value = context.parsed?.y ?? context.parsed ?? 0;
-          label +=
-            "₱" +
-            Number(value).toLocaleString("en-US", {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            });
+
+          if (context.dataset.isCount) {
+            label += Number(value).toLocaleString() + " transactions";
+          } else {
+            label +=
+              "₱" +
+              Number(value).toLocaleString("en-US", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
+          }
           return label;
         },
       },
@@ -190,6 +231,88 @@ const lineChartOptions = {
   },
 };
 
+const barChartOptions = {
+  ...chartOptions,
+  scales: {
+    y: {
+      beginAtZero: true,
+      grid: { color: "rgba(148,163,184,0.12)", drawBorder: false },
+      border: { display: false },
+      ticks: {
+        callback: (value) => "₱" + value.toLocaleString(),
+        color: "#94a3b8",
+        font: { size: 11, family: "'DM Sans', sans-serif" },
+      },
+    },
+    x: {
+      grid: { display: false },
+      border: { display: false },
+      ticks: {
+        color: "#94a3b8",
+        font: { size: 11, family: "'DM Sans', sans-serif" },
+        maxRotation: 45,
+        minRotation: 45,
+      },
+    },
+  },
+};
+
+const countBarChartOptions = {
+  ...barChartOptions,
+  scales: {
+    y: {
+      ...barChartOptions.scales.y,
+      ticks: {
+        callback: (value) => value.toLocaleString(),
+        color: "#94a3b8",
+        font: { size: 11, family: "'DM Sans', sans-serif" },
+      },
+    },
+    x: barChartOptions.scales.x,
+  },
+};
+
+const radarOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: {
+    legend: {
+      position: "bottom",
+      labels: {
+        font: { size: 11, family: "'DM Sans', sans-serif" },
+        color: "#64748b",
+      },
+    },
+    tooltip: {
+      backgroundColor: "#0f172a",
+      titleColor: "#f1f5f9",
+      bodyColor: "#cbd5e1",
+      padding: 12,
+      cornerRadius: 6,
+      callbacks: {
+        label: function (context) {
+          return `₱${Number(context.raw).toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`;
+        },
+      },
+    },
+  },
+  scales: {
+    r: {
+      beginAtZero: true,
+      grid: { color: "rgba(148,163,184,0.12)" },
+      pointLabels: { color: "#64748b", font: { size: 11 } },
+      ticks: {
+        color: "#94a3b8",
+        backdropColor: "transparent",
+        callback: (value) => "₱" + value.toLocaleString(),
+      },
+    },
+  },
+};
+
 onMounted(() => {
   generateReport();
 });
@@ -197,8 +320,16 @@ onMounted(() => {
 const generateReport = async () => {
   reportLoading.value = true;
   reportData.value = null;
+
+  // Reset all chart data
   pieChartData.value = null;
   lineChartData.value = null;
+  weekdayChartData.value = null;
+  topOrgsChartData.value = null;
+  cumulativeChartData.value = null;
+  histogramChartData.value = null;
+  radarChartData.value = null;
+
   errorMessage.value = "";
 
   try {
@@ -248,10 +379,15 @@ const generateReport = async () => {
         period: reportLabel(),
       };
 
-      // Generate charts if there are records
+      // Generate ALL charts if there are records
       if (filteredRecords.length > 0) {
         generatePieChart(filteredRecords);
         generateLineChart(filteredRecords);
+        generateWeekdayChart(filteredRecords);
+        generateTopOrgsChart(filteredRecords);
+        generateCumulativeChart(filteredRecords);
+        generateHistogram(filteredRecords);
+        generateRadarChart(filteredRecords);
       }
     } else {
       errorMessage.value = data.message || "Error fetching data";
@@ -276,10 +412,10 @@ const generateReport = async () => {
 };
 
 const generatePieChart = (records) => {
-  const deptGroups = {}; // Change from orgGroups to deptGroups
+  const deptGroups = {};
 
   records.forEach((record) => {
-    const dept = record.college_department || "Unassigned"; // Use college_department
+    const dept = record.college_department || "Unassigned";
     const amount = extractAmount(record.amount);
 
     if (!deptGroups[dept]) {
@@ -288,15 +424,13 @@ const generatePieChart = (records) => {
     deptGroups[dept] += amount;
   });
 
-  // Sort departments by amount (highest first)
   const sortedDepts = Object.entries(deptGroups)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 6); // Limit to top 6
+    .slice(0, 6);
 
   const deptLabels = sortedDepts.map((item) => item[0]);
   const deptAmounts = sortedDepts.map((item) => item[1]);
 
-  // Generate colors
   const backgroundColors = [
     "rgba(14,165,233,0.8)",
     "rgba(16,185,129,0.8)",
@@ -306,23 +440,14 @@ const generatePieChart = (records) => {
     "rgba(20,184,166,0.8)",
   ];
 
-  const borderColors = [
-    "#0ea5e9",
-    "#10b981",
-    "#6366f1",
-    "#f59e0b",
-    "#ef4444",
-    "#14b8a6",
-  ];
-
   pieChartData.value = {
     labels: deptLabels,
     datasets: [
       {
-        label: "Collection by College/Department", // Updated label
+        label: "Collection by College/Department",
         data: deptAmounts,
         backgroundColor: backgroundColors.slice(0, deptLabels.length),
-        borderColor: borderColors.slice(0, deptLabels.length),
+        borderColor: backgroundColors.map((c) => c.replace("0.8", "1")),
         borderWidth: 2,
         hoverOffset: 4,
       },
@@ -338,34 +463,26 @@ const generateLineChart = (records) => {
   );
 
   if (reportType.value === "monthly") {
-    // Get the month and year from the first record
     const firstDate = new Date(sortedRecords[0].date_created);
     const year = firstDate.getFullYear();
     const month = firstDate.getMonth();
-
-    // Get the last day of the month
     const lastDay = new Date(year, month + 1, 0).getDate();
 
-    // Initialize ALL days with 0
     const dailyGroups = {};
     for (let day = 1; day <= lastDay; day++) {
       dailyGroups[day] = 0;
     }
 
-    // Fill in actual data
     sortedRecords.forEach((record) => {
       const day = new Date(record.date_created).getDate();
       const amount = extractAmount(record.amount);
       dailyGroups[day] += amount;
     });
 
-    // Create arrays for ALL days
     const days = Array.from({ length: lastDay }, (_, i) => i + 1);
     const chartData = days.map((day) => dailyGroups[day]);
 
-    // Only show days that have data or are within range
     const labels = days.map((day) => {
-      // Show actual date instead of "Day X"
       const date = new Date(year, month, day);
       return date.toLocaleDateString("en-US", {
         month: "short",
@@ -391,14 +508,12 @@ const generateLineChart = (records) => {
         },
       ],
     };
-  } else if (reportType.value === "annual") {
-    // Initialize ALL months with 0
+  } else {
     const monthlyGroups = {};
     for (let month = 1; month <= 12; month++) {
       monthlyGroups[month] = 0;
     }
 
-    // Fill in actual data
     sortedRecords.forEach((record) => {
       const month = new Date(record.date_created).getMonth() + 1;
       const amount = extractAmount(record.amount);
@@ -423,55 +538,280 @@ const generateLineChart = (records) => {
         },
       ],
     };
-  } else {
-    // For "all" records - group by month-year
-    const monthlyGroups = {};
-    const monthLabels = [];
-
-    // Sort records by date
-    const allDates = [
-      ...new Set(
-        sortedRecords.map((r) => {
-          const d = new Date(r.date_created);
-          return `${d.getFullYear()}-${d.getMonth() + 1}`;
-        }),
-      ),
-    ].sort();
-
-    allDates.forEach((dateKey) => {
-      const [year, month] = dateKey.split("-").map(Number);
-      const label = `${months[month - 1].label.substring(0, 3)} ${year}`;
-      monthLabels.push(label);
-      monthlyGroups[label] = 0;
-    });
-
-    // Fill in actual data
-    sortedRecords.forEach((record) => {
-      const date = new Date(record.date_created);
-      const label = `${months[date.getMonth()].label.substring(0, 3)} ${date.getFullYear()}`;
-      const amount = extractAmount(record.amount);
-      monthlyGroups[label] += amount;
-    });
-
-    lineChartData.value = {
-      labels: monthLabels,
-      datasets: [
-        {
-          label: "Monthly Collections",
-          data: monthLabels.map((label) => monthlyGroups[label]),
-          borderColor: "#0ea5e9",
-          backgroundColor: "rgba(14,165,233,0.08)",
-          tension: 0.4,
-          fill: true,
-          pointBackgroundColor: "#0284c7",
-          pointBorderColor: "#fff",
-          pointBorderWidth: 2,
-          pointRadius: 4,
-          pointHoverRadius: 7,
-        },
-      ],
-    };
   }
+};
+
+const generateWeekdayChart = (records) => {
+  const weekdays = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+  ];
+
+  let baseDate;
+  if (records.length > 0) {
+    const sortedRecords = [...records].sort(
+      (a, b) => new Date(b.date_created) - new Date(a.date_created),
+    );
+    baseDate = new Date(sortedRecords[0].date_created);
+  } else {
+    baseDate = new Date();
+  }
+
+  const targetDate = new Date(baseDate);
+  targetDate.setDate(baseDate.getDate() + weekOffset.value * 7);
+
+  const currentDay = targetDate.getDay();
+  const sunday = new Date(targetDate);
+  sunday.setDate(targetDate.getDate() - currentDay);
+  sunday.setHours(0, 0, 0, 0);
+
+  const saturday = new Date(sunday);
+  saturday.setDate(sunday.getDate() + 6);
+  saturday.setHours(23, 59, 59, 999);
+
+  const weekDates = [];
+  for (let i = 0; i < 7; i++) {
+    const date = new Date(sunday);
+    date.setDate(sunday.getDate() + i);
+    weekDates.push(date);
+  }
+
+  const dayAmounts = Array(7).fill(0);
+  const dayCounts = Array(7).fill(0);
+
+  const weekRecords = records.filter((record) => {
+    const recordDate = new Date(record.date_created);
+    return recordDate >= sunday && recordDate <= saturday;
+  });
+
+  weekRecords.forEach((record) => {
+    const recordDate = new Date(record.date_created);
+    const dayOfWeek = recordDate.getDay();
+    const amount = extractAmount(record.amount);
+
+    dayAmounts[dayOfWeek] += amount;
+    dayCounts[dayOfWeek]++;
+  });
+
+  weekdayChartData.value = {
+    labels: weekDates.map((date, index) => {
+      const dayName = weekdays[index].substring(0, 3);
+      return `${dayName} ${date.getMonth() + 1}/${date.getDate()}`;
+    }),
+    datasets: [
+      {
+        label: "Total Collection",
+        data: dayAmounts,
+        backgroundColor: "rgba(14,165,233,0.8)",
+        borderRadius: 6,
+        yAxisID: "y",
+      },
+      {
+        label: "Number of Transactions",
+        data: dayCounts,
+        backgroundColor: "rgba(16,185,129,0.8)",
+        borderRadius: 6,
+        yAxisID: "y1",
+        isCount: true,
+      },
+    ],
+  };
+
+  currentWeekInfo.value = {
+    start: `${sunday.getMonth() + 1}/${sunday.getDate()}`,
+    end: `${saturday.getMonth() + 1}/${saturday.getDate()}`,
+    year: sunday.getFullYear(),
+    hasData: weekRecords.length > 0,
+  };
+};
+
+const previousWeek = () => {
+  weekOffset.value--;
+  generateReport();
+};
+
+const nextWeek = () => {
+  weekOffset.value++;
+  generateReport();
+};
+
+const currentWeek = () => {
+  weekOffset.value = 0;
+  generateReport();
+};
+
+const generateTopOrgsChart = (records) => {
+  const orgTotals = {};
+
+  records.forEach((record) => {
+    const org = record.organization || "Unassigned";
+    const amount = extractAmount(record.amount);
+    orgTotals[org] = (orgTotals[org] || 0) + amount;
+  });
+
+  const topOrgs = Object.entries(orgTotals)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+
+  topOrgsChartData.value = {
+    labels: topOrgs.map((item) => item[0]),
+    datasets: [
+      {
+        label: "Total Collection",
+        data: topOrgs.map((item) => item[1]),
+        backgroundColor: "rgba(99,102,241,0.8)",
+        borderRadius: 6,
+      },
+    ],
+  };
+};
+
+const generateCumulativeChart = (records) => {
+  const sorted = [...records].sort(
+    (a, b) => new Date(a.date_created) - new Date(b.date_created),
+  );
+
+  let runningTotal = 0;
+  const dates = [];
+  const cumulativeData = [];
+
+  sorted.forEach((record) => {
+    runningTotal += extractAmount(record.amount);
+    cumulativeData.push(runningTotal);
+    dates.push(
+      new Date(record.date_created).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      }),
+    );
+  });
+
+  cumulativeChartData.value = {
+    labels: dates,
+    datasets: [
+      {
+        label: "Cumulative Collections",
+        data: cumulativeData,
+        borderColor: "#10b981",
+        backgroundColor: "rgba(16,185,129,0.08)",
+        tension: 0.4,
+        fill: true,
+        pointBackgroundColor: "#059669",
+        pointBorderColor: "#fff",
+        pointBorderWidth: 2,
+        pointRadius: 3,
+        pointHoverRadius: 6,
+      },
+    ],
+  };
+};
+
+const generateHistogram = (records) => {
+  const bins = [0, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000];
+  const binLabels = [
+    "₱0 - ₱500",
+    "₱501 - ₱1,000",
+    "₱1,001 - ₱2,500",
+    "₱2,501 - ₱5,000",
+    "₱5,001 - ₱10,000",
+    "₱10,001 - ₱25,000",
+    "₱25,001 - ₱50,000",
+    "₱50,001 - ₱100,000",
+    "₱100,001+",
+  ];
+
+  const counts = Array(bins.length).fill(0);
+
+  records.forEach((record) => {
+    const amount = extractAmount(record.amount);
+    let placed = false;
+
+    for (let i = 0; i < bins.length - 1; i++) {
+      if (amount >= bins[i] && amount < bins[i + 1]) {
+        counts[i]++;
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      counts[bins.length - 1]++;
+    }
+  });
+
+  histogramChartData.value = {
+    labels: binLabels,
+    datasets: [
+      {
+        label: "Number of Transactions",
+        data: counts,
+        backgroundColor: "rgba(245,158,11,0.8)",
+        borderRadius: 6,
+        yAxisID: "y",
+        isCount: true,
+      },
+    ],
+  };
+};
+
+const generateRadarChart = (records) => {
+  const deptMetrics = {};
+
+  records.forEach((record) => {
+    const dept = record.college_department || "Unassigned";
+    const amount = extractAmount(record.amount);
+
+    if (!deptMetrics[dept]) {
+      deptMetrics[dept] = {
+        total: 0,
+        count: 0,
+        avg: 0,
+      };
+    }
+
+    deptMetrics[dept].total += amount;
+    deptMetrics[dept].count++;
+  });
+
+  Object.keys(deptMetrics).forEach((dept) => {
+    deptMetrics[dept].avg = deptMetrics[dept].total / deptMetrics[dept].count;
+  });
+
+  const topDepts = Object.entries(deptMetrics)
+    .sort((a, b) => b[1].total - a[1].total)
+    .slice(0, 6)
+    .map((item) => item[0]);
+
+  radarChartData.value = {
+    labels: topDepts,
+    datasets: [
+      {
+        label: "Total Collection",
+        data: topDepts.map((dept) => deptMetrics[dept].total),
+        backgroundColor: "rgba(14,165,233,0.2)",
+        borderColor: "#0ea5e9",
+        pointBackgroundColor: "#0ea5e9",
+        pointBorderColor: "#fff",
+        pointHoverBackgroundColor: "#fff",
+        pointHoverBorderColor: "#0ea5e9",
+      },
+      {
+        label: "Average Transaction",
+        data: topDepts.map((dept) => deptMetrics[dept].avg),
+        backgroundColor: "rgba(16,185,129,0.2)",
+        borderColor: "#10b981",
+        pointBackgroundColor: "#10b981",
+        pointBorderColor: "#fff",
+        pointHoverBackgroundColor: "#fff",
+        pointHoverBorderColor: "#10b981",
+      },
+    ],
+  };
 };
 
 const reportLabel = () => {
@@ -490,6 +830,7 @@ const exportToCSV = () => {
     "Reference #",
     "Officer Name",
     "Organization",
+    "College/Department",
     "Amount",
     "Date",
   ];
@@ -498,13 +839,20 @@ const exportToCSV = () => {
     r.reference_number || "",
     r.officer_name || "",
     r.organization || "",
+    r.college_department || "",
     extractAmount(r.amount).toFixed(2),
     new Date(r.date_created).toLocaleDateString(),
   ]);
 
-  // Add total row
   csvData.push([]);
-  csvData.push(["TOTAL", "", "", reportData.value.totalAmount.toFixed(2), ""]);
+  csvData.push([
+    "TOTAL",
+    "",
+    "",
+    "",
+    reportData.value.totalAmount.toFixed(2),
+    "",
+  ]);
 
   const csvContent = [
     headers.join(","),
@@ -524,7 +872,369 @@ const exportToCSV = () => {
   document.body.removeChild(link);
 };
 
+// PDF Generation Function - WITHOUT TRANSACTION RECORDS
+const generatePDF = async () => {
+  if (!reportData.value?.records.length) {
+    alert("No data to generate PDF");
+    return;
+  }
+
+  pdfGenerating.value = true;
+
+  try {
+    // Show loading message
+    const loadingMsg = document.createElement("div");
+    loadingMsg.style.position = "fixed";
+    loadingMsg.style.top = "50%";
+    loadingMsg.style.left = "50%";
+    loadingMsg.style.transform = "translate(-50%, -50%)";
+    loadingMsg.style.background = "#0f172a";
+    loadingMsg.style.color = "white";
+    loadingMsg.style.padding = "20px 40px";
+    loadingMsg.style.borderRadius = "8px";
+    loadingMsg.style.zIndex = "9999";
+    loadingMsg.style.fontFamily = "DM Sans, sans-serif";
+    loadingMsg.style.boxShadow = "0 10px 25px rgba(0,0,0,0.2)";
+    loadingMsg.innerHTML = "📄 Generating PDF... Please wait.";
+    document.body.appendChild(loadingMsg);
+
+    // Create a container for PDF content
+    const pdfContainer = document.createElement("div");
+    pdfContainer.id = "pdf-content";
+    pdfContainer.style.width = "1100px";
+    pdfContainer.style.padding = "40px";
+    pdfContainer.style.background = "white";
+    pdfContainer.style.fontFamily = "DM Sans, Arial, sans-serif";
+    pdfContainer.style.color = "#0f172a";
+    pdfContainer.style.position = "absolute";
+    pdfContainer.style.left = "-9999px";
+    pdfContainer.style.top = "0";
+    pdfContainer.style.lineHeight = "1.5";
+    pdfContainer.style.boxSizing = "border-box";
+    document.body.appendChild(pdfContainer);
+
+    // Build the complete HTML content - NO TRANSACTION RECORDS TABLE
+    pdfContainer.innerHTML = `
+      <div style="margin-bottom: 30px; border-bottom: 2px solid #0ea5e9; padding-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h1 style="font-size: 28px; font-weight: 700; color: #0f172a; margin: 0;">USC Finance Committee</h1>
+            <p style="font-size: 16px; color: #64748b; margin: 5px 0 0;">Financial Report</p>
+          </div>
+          <div style="text-align: right;">
+            <p style="font-size: 14px; color: #475569; margin: 0;">Report Period: <strong>${reportLabel()}</strong></p>
+            <p style="font-size: 14px; color: #475569; margin: 5px 0 0;">Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</p>
+          </div>
+        </div>
+      </div>
+      
+      <!-- KPI Cards -->
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 30px;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; text-align: center;">
+          <p style="font-size: 13px; font-weight: 600; color: #64748b; text-transform: uppercase; margin: 0 0 10px;">Total Collected</p>
+          <p style="font-size: 32px; font-weight: 700; color: #0f172a; margin: 0;">₱${Number(reportData.value.totalAmount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+        </div>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; text-align: center;">
+          <p style="font-size: 13px; font-weight: 600; color: #64748b; text-transform: uppercase; margin: 0 0 10px;">Total Transactions</p>
+          <p style="font-size: 32px; font-weight: 700; color: #0f172a; margin: 0;">${reportData.value.totalCount || 0}</p>
+        </div>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; text-align: center;">
+          <p style="font-size: 13px; font-weight: 600; color: #64748b; text-transform: uppercase; margin: 0 0 10px;">Average per Transaction</p>
+          <p style="font-size: 32px; font-weight: 700; color: #0f172a; margin: 0;">₱${reportData.value.totalCount > 0 ? Number(reportData.value.totalAmount / reportData.value.totalCount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}</p>
+        </div>
+      </div>
+      
+      <!-- Executive Summary Table -->
+      <div style="margin-bottom: 40px;">
+        <h2 style="font-size: 20px; font-weight: 600; color: #0f172a; margin: 0 0 15px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">Executive Summary</h2>
+        <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+          <tr>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; width: 20%;"><strong>Report Type:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0; width: 30%;">${reportType.value.charAt(0).toUpperCase() + reportType.value.slice(1)}</td>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; width: 20%;"><strong>Period:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0; width: 30%;">${reportLabel()}</td>
+          </tr>
+          <tr>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0;"><strong>Total Amount:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0; font-weight: 600;">₱${Number(reportData.value.totalAmount || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0;"><strong>Total Transactions:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0;">${reportData.value.totalCount || 0}</td>
+          </tr>
+          <tr>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0;"><strong>Average:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0;">₱${reportData.value.totalCount > 0 ? Number(reportData.value.totalAmount / reportData.value.totalCount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}</td>
+            <td style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0;"><strong>Date Generated:</strong></td>
+            <td style="padding: 12px; border: 1px solid #e2e8f0;">${new Date().toLocaleDateString()}</td>
+          </tr>
+        </table>
+      </div>
+      
+      <!-- Visual Analytics Section - ALL CHARTS INCLUDED -->
+      <div style="margin-bottom: 40px;">
+        <h2 style="font-size: 20px; font-weight: 600; color: #0f172a; margin: 0 0 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">Visual Analytics</h2>
+        
+        <!-- Row 1: Pie and Line Charts -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px;">
+          <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; background: #ffffff;">
+            <p style="font-size: 16px; font-weight: 600; color: #475569; margin: 0 0 15px;">Collection by College/Department</p>
+            <div id="pdf-pie-chart" style="height: 250px; width: 100%;"></div>
+          </div>
+          <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; background: #ffffff;">
+            <p style="font-size: 16px; font-weight: 600; color: #475569; margin: 0 0 15px;">${reportType.value === "monthly" ? "Daily" : "Monthly"} Collection Trend</p>
+            <div id="pdf-line-chart" style="height: 250px; width: 100%;"></div>
+          </div>
+        </div>
+        
+        <!-- Row 2: Weekday and Top Orgs Charts -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px;">
+          <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; background: #ffffff;">
+            <p style="font-size: 16px; font-weight: 600; color: #475569; margin: 0 0 15px;">Weekly Collection Analysis</p>
+            <div id="pdf-weekday-chart" style="height: 250px; width: 100%;"></div>
+          </div>
+          <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; background: #ffffff;">
+            <p style="font-size: 16px; font-weight: 600; color: #475569; margin: 0 0 15px;">Top 10 Organizations by Collection</p>
+            <div id="pdf-top-orgs-chart" style="height: 250px; width: 100%;"></div>
+          </div>
+        </div>
+        
+        <!-- Row 3: Cumulative Chart (Full Width) -->
+        <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; background: #ffffff; margin-bottom: 20px;">
+          <p style="font-size: 16px; font-weight: 600; color: #475569; margin: 0 0 15px;">Cumulative Collection Growth</p>
+          <div id="pdf-cumulative-chart" style="height: 250px; width: 100%;"></div>
+        </div>
+      </div>
+      
+      <!-- NO TRANSACTION RECORDS TABLE - REMOVED AS REQUESTED -->
+      
+      <!-- Footer -->
+      <div style="margin-top: 40px; padding-top: 20px; border-top: 2px solid #e2e8f0; font-size: 11px; color: #94a3b8; text-align: center;">
+        <p>This is a computer-generated document. No signature is required.</p>
+        <p>University Student Council - Finance Committee • Generated on ${new Date().toLocaleString()}</p>
+      </div>
+    `;
+
+    // Get chart divs
+    const pieDiv = pdfContainer.querySelector("#pdf-pie-chart");
+    const lineDiv = pdfContainer.querySelector("#pdf-line-chart");
+    const weekdayDiv = pdfContainer.querySelector("#pdf-weekday-chart");
+    const topOrgsDiv = pdfContainer.querySelector("#pdf-top-orgs-chart");
+    const cumulativeDiv = pdfContainer.querySelector("#pdf-cumulative-chart");
+
+    // Function to create canvas with proper dimensions
+    const createCanvas = (parent, id) => {
+      const canvas = document.createElement("canvas");
+      canvas.id = id;
+      canvas.width = 500;
+      canvas.height = 250;
+      canvas.style.width = "100%";
+      canvas.style.height = "250px";
+      canvas.style.display = "block";
+      parent.innerHTML = ""; // Clear any existing content
+      parent.appendChild(canvas);
+      return canvas;
+    };
+
+    // Create canvases
+    const pieCanvas = createCanvas(pieDiv, "pdf-pie-canvas");
+    const lineCanvas = createCanvas(lineDiv, "pdf-line-canvas");
+    const weekdayCanvas = createCanvas(weekdayDiv, "pdf-weekday-canvas");
+    const topOrgsCanvas = createCanvas(topOrgsDiv, "pdf-top-orgs-canvas");
+    const cumulativeCanvas = createCanvas(
+      cumulativeDiv,
+      "pdf-cumulative-canvas",
+    );
+
+    // Function to create chart with error handling
+    const createPDFChart = (canvas, type, data) => {
+      if (!data || !data.datasets || !data.datasets.length) return null;
+
+      try {
+        // Prepare options based on chart type
+        const options = {
+          responsive: false,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              display: type === "pie" ? true : false,
+              position: "bottom",
+              labels: {
+                boxWidth: 12,
+                font: { size: 10 },
+                color: "#475569",
+              },
+            },
+            tooltip: { enabled: false },
+          },
+        };
+
+        // Add scales for non-pie charts
+        if (type !== "pie") {
+          options.scales = {
+            y: {
+              beginAtZero: true,
+              ticks: {
+                callback: (value) => "₱" + value.toLocaleString(),
+                font: { size: 9 },
+                color: "#64748b",
+              },
+              grid: { color: "#e2e8f0" },
+            },
+            x: {
+              ticks: {
+                maxRotation: 45,
+                minRotation: 45,
+                font: { size: 9 },
+                color: "#64748b",
+              },
+              grid: { display: false },
+            },
+          };
+
+          // Add second y-axis for weekday chart
+          if (type === "bar" && canvas.id.includes("weekday")) {
+            options.scales.y1 = {
+              position: "right",
+              beginAtZero: true,
+              ticks: {
+                callback: (value) => value.toLocaleString(),
+                font: { size: 9 },
+                color: "#10b981",
+              },
+              grid: { drawOnChartArea: false },
+            };
+          }
+        }
+
+        return new ChartJS(canvas, {
+          type: type,
+          data: data,
+          options: options,
+        });
+      } catch (err) {
+        console.error(`Error creating ${type} chart:`, err);
+        return null;
+      }
+    };
+
+    // Create all charts with the chart data
+    const charts = [];
+
+    if (pieChartData.value) {
+      charts.push(createPDFChart(pieCanvas, "pie", pieChartData.value));
+    }
+
+    if (lineChartData.value) {
+      charts.push(createPDFChart(lineCanvas, "line", lineChartData.value));
+    }
+
+    if (weekdayChartData.value) {
+      charts.push(createPDFChart(weekdayCanvas, "bar", weekdayChartData.value));
+    }
+
+    if (topOrgsChartData.value) {
+      charts.push(createPDFChart(topOrgsCanvas, "bar", topOrgsChartData.value));
+    }
+
+    if (cumulativeChartData.value) {
+      charts.push(
+        createPDFChart(cumulativeCanvas, "line", cumulativeChartData.value),
+      );
+    }
+
+    // Wait for charts to render
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+
+    // Ensure all charts are rendered
+    charts.forEach((chart) => {
+      if (chart) chart.update();
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    // Capture the PDF container
+    const canvas = await html2canvas(pdfContainer, {
+      scale: 2,
+      logging: false,
+      useCORS: true,
+      allowTaint: false,
+      backgroundColor: "#ffffff",
+      windowWidth: 1200,
+      onclone: (clonedDoc) => {
+        // Ensure canvases are properly rendered in the clone
+        const canvases = clonedDoc.querySelectorAll("canvas");
+        canvases.forEach((c) => {
+          c.style.width = "100%";
+          c.style.height = "250px";
+        });
+      },
+    });
+
+    // Create PDF - LEGAL size
+    const imgData = canvas.toDataURL("image/png");
+    const pdf = new jsPDF({
+      orientation: "portrait",
+      unit: "in",
+      format: "legal",
+    });
+
+    const imgWidth = 8.5;
+    const imgHeight = (canvas.height * imgWidth) / canvas.width;
+    let heightLeft = imgHeight;
+    let position = 0;
+
+    // Add first page
+    pdf.addImage(
+      imgData,
+      "PNG",
+      0,
+      position,
+      imgWidth,
+      imgHeight,
+      undefined,
+      "FAST",
+    );
+    heightLeft -= 14; // Legal page height in inches
+
+    // Add subsequent pages if needed
+    let page = 1;
+    while (heightLeft > 0) {
+      position = -page * 14 + (imgHeight - heightLeft);
+      pdf.addPage();
+      pdf.addImage(
+        imgData,
+        "PNG",
+        0,
+        position,
+        imgWidth,
+        imgHeight,
+        undefined,
+        "FAST",
+      );
+      heightLeft -= 14;
+      page++;
+    }
+
+    // Save PDF
+    const filename = `usc-financial-report-${reportLabel()
+      .replace(/[^a-z0-9]/gi, "-")
+      .toLowerCase()}.pdf`;
+    pdf.save(filename);
+
+    // Clean up
+    document.body.removeChild(pdfContainer);
+    document.body.removeChild(loadingMsg);
+
+    alert("PDF generated successfully!");
+  } catch (error) {
+    console.error("PDF generation error:", error);
+    alert("Error generating PDF. Please try again. Error: " + error.message);
+  } finally {
+    pdfGenerating.value = false;
+  }
+};
+
 watch([reportType, reportYear, reportMonth], () => {
+  weekOffset.value = 0;
   generateReport();
 });
 </script>
@@ -630,6 +1340,30 @@ watch([reportType, reportYear, reportMonth], () => {
         </div>
       </div>
 
+      <!-- Export Actions -->
+      <div
+        v-if="reportData && reportData.records.length > 0"
+        class="export-actions"
+      >
+        <button @click="exportToCSV" class="action-btn csv-btn">
+          <FontAwesomeIcon :icon="['fas', 'table']" class="icon-sm" />
+          Export CSV
+        </button>
+        <button
+          @click="generatePDF"
+          :disabled="pdfGenerating"
+          class="action-btn pdf-btn"
+        >
+          <FontAwesomeIcon
+            :icon="['fas', 'file-pdf']"
+            class="icon-sm"
+            :class="{ 'spin-icon': pdfGenerating }"
+            :spin="pdfGenerating"
+          />
+          {{ pdfGenerating ? "Generating PDF..." : "Export PDF (Legal)" }}
+        </button>
+      </div>
+
       <!-- Error -->
       <div v-if="errorMessage" class="error-banner">
         <FontAwesomeIcon
@@ -639,10 +1373,10 @@ watch([reportType, reportYear, reportMonth], () => {
         {{ errorMessage }}
       </div>
 
-      <!-- Chart toggles -->
+      <!-- Chart Selector -->
       <div
         v-if="reportData && reportData.records.length > 0"
-        class="chart-toggles"
+        class="chart-controls"
       >
         <label class="toggle-label">
           <div
@@ -652,17 +1386,33 @@ watch([reportType, reportYear, reportMonth], () => {
           >
             <div class="toggle-knob"></div>
           </div>
-          <span>Show Charts</span>
+          <span>Show Visualizations</span>
         </label>
 
-        <div v-if="showCharts" class="chart-type-pills">
+        <div v-if="showCharts" class="chart-type-selector">
           <button
-            v-for="type in ['both', 'pie', 'line']"
-            :key="type"
-            @click="activeChart = type"
-            :class="['pill-btn', activeChart === type ? 'pill-active' : '']"
+            v-for="type in [
+              { value: 'pie', label: 'By Dept', icon: 'chart-pie' },
+              { value: 'line', label: 'Trend', icon: 'chart-line' },
+              { value: 'weekday', label: 'Weekdays', icon: 'calendar-days' },
+              { value: 'topOrgs', label: 'Top Orgs', icon: 'trophy' },
+              { value: 'cumulative', label: 'Growth', icon: 'chart-gantt' },
+              {
+                value: 'histogram',
+                label: 'Distribution',
+                icon: 'chart-simple',
+              },
+              { value: 'radar', label: 'Dept Radar', icon: 'diagram-project' },
+            ]"
+            :key="type.value"
+            @click="activeChart = type.value"
+            :class="[
+              'chart-selector-btn',
+              activeChart === type.value ? 'selector-active' : '',
+            ]"
           >
-            {{ type.charAt(0).toUpperCase() + type.slice(1) }}
+            <FontAwesomeIcon :icon="['fas', type.icon]" class="icon-sm" />
+            <span>{{ type.label }}</span>
           </button>
         </div>
       </div>
@@ -682,22 +1432,16 @@ watch([reportType, reportYear, reportMonth], () => {
     </div>
 
     <!-- Report Output -->
-    <div v-else-if="reportData" class="panel report-panel">
+    <div
+      v-else-if="reportData"
+      ref="reportContentRef"
+      class="panel report-panel"
+    >
       <!-- Report Header -->
       <div class="report-panel-header">
         <div>
           <p class="report-meta-label">REPORT PERIOD</p>
-          <h2 class="report-period-title">
-            {{
-              reportType === "monthly"
-                ? months.find((m) => m.value === reportMonth)?.label +
-                  " " +
-                  reportYear
-                : reportType === "annual"
-                  ? "Year " + reportYear
-                  : "All Time"
-            }}
-          </h2>
+          <h2 class="report-period-title">{{ reportLabel() }}</h2>
           <p class="report-generated">
             Generated on
             {{
@@ -709,19 +1453,27 @@ watch([reportType, reportYear, reportMonth], () => {
             }}
           </p>
         </div>
-        <button
-          @click="exportToCSV"
-          :disabled="!reportData.records || reportData.records.length === 0"
-          class="btn-export"
-        >
-          <FontAwesomeIcon :icon="['fas', 'download']" class="icon-sm" />
-          Export CSV
-        </button>
+        <div class="header-actions">
+          <button @click="exportToCSV" class="btn-icon" title="Export to CSV">
+            <FontAwesomeIcon :icon="['fas', 'table']" class="icon-sm" />
+          </button>
+          <button
+            @click="generatePDF"
+            :disabled="pdfGenerating"
+            class="btn-icon"
+            title="Export to PDF (Legal Size)"
+          >
+            <FontAwesomeIcon
+              :icon="['fas', 'file-pdf']"
+              class="icon-sm"
+              :class="{ 'spin-icon': pdfGenerating }"
+            />
+          </button>
+        </div>
       </div>
 
-      <!-- KPI Cards - WITH FONT AWESOME -->
+      <!-- KPI Cards -->
       <div class="kpi-row">
-        <!-- Total Collected - with Peso Icon -->
         <div class="kpi-card kpi-green">
           <div class="kpi-icon">
             <FontAwesomeIcon :icon="['fas', 'peso-sign']" class="icon-lg" />
@@ -739,7 +1491,6 @@ watch([reportType, reportYear, reportMonth], () => {
           </div>
         </div>
 
-        <!-- Total Transactions - with File Icon -->
         <div class="kpi-card kpi-blue">
           <div class="kpi-icon">
             <FontAwesomeIcon :icon="['fas', 'file-lines']" class="icon-lg" />
@@ -750,7 +1501,6 @@ watch([reportType, reportYear, reportMonth], () => {
           </div>
         </div>
 
-        <!-- Average per Transaction - with Calculator Icon -->
         <div class="kpi-card kpi-indigo">
           <div class="kpi-icon">
             <FontAwesomeIcon :icon="['fas', 'calculator']" class="icon-lg" />
@@ -773,125 +1523,269 @@ watch([reportType, reportYear, reportMonth], () => {
         </div>
       </div>
 
-      <!-- Charts -->
+      <!-- Active Chart -->
       <div
-        v-if="
-          showCharts &&
-          reportData.records.length > 0 &&
-          (pieChartData || lineChartData)
-        "
+        v-if="showCharts && reportData.records.length > 0"
         class="charts-section"
       >
-        <div class="charts-section-header">
-          <FontAwesomeIcon :icon="['fas', 'chart-line']" class="icon-sm" />
-          Visual Analytics
-        </div>
-
-        <div v-if="activeChart === 'both'" class="charts-grid">
-          <div v-if="pieChartData" class="chart-card">
-            <p class="chart-title">Collection by College/Department</p>
-            <div class="chart-canvas-wrap">
-              <Pie :data="pieChartData" :options="chartOptions" />
-            </div>
-          </div>
-          <div v-if="lineChartData" class="chart-card">
-            <p class="chart-title">
-              {{ reportType === "monthly" ? "Daily" : "Monthly" }} Collection
-              Trend
-            </p>
-            <div class="chart-canvas-wrap">
-              <Line :data="lineChartData" :options="lineChartOptions" />
-            </div>
-          </div>
-        </div>
-
+        <!-- Pie Chart -->
         <div
-          v-else-if="activeChart === 'pie' && pieChartData"
-          class="chart-single-wrap"
+          v-if="activeChart === 'pie' && pieChartData"
+          class="chart-container"
         >
-          <div class="chart-card chart-card-single">
-            <p class="chart-title">Collection by College/Department</p>
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon :icon="['fas', 'chart-pie']" class="icon-sm" />
+              Collection by College/Department
+            </h3>
             <div class="chart-canvas-wrap chart-canvas-tall">
               <Pie :data="pieChartData" :options="chartOptions" />
             </div>
           </div>
         </div>
 
+        <!-- Line Chart (Trend) -->
         <div
           v-else-if="activeChart === 'line' && lineChartData"
-          class="chart-single-wrap chart-single-wide"
+          class="chart-container"
         >
-          <div class="chart-card chart-card-single">
-            <p class="chart-title">
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon :icon="['fas', 'chart-line']" class="icon-sm" />
               {{ reportType === "monthly" ? "Daily" : "Monthly" }} Collection
               Trend
-            </p>
+            </h3>
             <div class="chart-canvas-wrap chart-canvas-tall">
               <Line :data="lineChartData" :options="lineChartOptions" />
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- Table Divider -->
-      <div class="table-section-header">
-        <FontAwesomeIcon :icon="['fas', 'table']" class="icon-sm" />
-        Transaction Records
-        <span class="record-count"
-          >{{ reportData.records.length }} entries</span
+        <!-- Weekday Analysis -->
+        <div
+          v-else-if="activeChart === 'weekday' && weekdayChartData"
+          class="chart-container"
         >
+          <div class="chart-card">
+            <div class="chart-header-with-controls">
+              <h3 class="chart-title">
+                <FontAwesomeIcon
+                  :icon="['fas', 'calendar-days']"
+                  class="icon-sm"
+                />
+                Weekly Collection Analysis
+              </h3>
+              <div class="week-navigation">
+                <button
+                  @click="previousWeek"
+                  class="week-nav-btn"
+                  title="Previous Week"
+                >
+                  <FontAwesomeIcon
+                    :icon="['fas', 'chevron-left']"
+                    class="icon-sm"
+                  />
+                </button>
+                <span class="week-display">
+                  Week of {{ currentWeekInfo?.start }} -
+                  {{ currentWeekInfo?.end }}, {{ currentWeekInfo?.year }}
+                  <span v-if="!currentWeekInfo?.hasData" class="no-data-badge"
+                    >No data</span
+                  >
+                </span>
+                <button
+                  @click="nextWeek"
+                  class="week-nav-btn"
+                  title="Next Week"
+                >
+                  <FontAwesomeIcon
+                    :icon="['fas', 'chevron-right']"
+                    class="icon-sm"
+                  />
+                </button>
+                <button @click="currentWeek" class="week-today-btn">
+                  Today
+                </button>
+              </div>
+            </div>
+            <div class="chart-canvas-wrap chart-canvas-tall">
+              <Bar
+                :data="weekdayChartData"
+                :options="{
+                  ...barChartOptions,
+                  scales: {
+                    y: {
+                      type: 'linear',
+                      display: true,
+                      position: 'left',
+                      beginAtZero: true,
+                      grid: {
+                        color: 'rgba(148,163,184,0.12)',
+                        drawBorder: false,
+                      },
+                      border: { display: false },
+                      ticks: {
+                        callback: (value) => '₱' + value.toLocaleString(),
+                        color: '#94a3b8',
+                        font: { size: 11 },
+                      },
+                    },
+                    y1: {
+                      type: 'linear',
+                      display: true,
+                      position: 'right',
+                      beginAtZero: true,
+                      grid: { drawOnChartArea: false },
+                      border: { display: false },
+                      ticks: {
+                        callback: (value) => value.toLocaleString(),
+                        color: '#94a3b8',
+                        font: { size: 11 },
+                      },
+                    },
+                  },
+                }"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Organizations -->
+        <div
+          v-else-if="activeChart === 'topOrgs' && topOrgsChartData"
+          class="chart-container"
+        >
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon :icon="['fas', 'trophy']" class="icon-sm" />
+              Top 10 Organizations by Collection
+            </h3>
+            <div class="chart-canvas-wrap chart-canvas-tall">
+              <Bar :data="topOrgsChartData" :options="barChartOptions" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Cumulative Growth -->
+        <div
+          v-else-if="activeChart === 'cumulative' && cumulativeChartData"
+          class="chart-container"
+        >
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon :icon="['fas', 'chart-gantt']" class="icon-sm" />
+              Cumulative Collection Growth
+            </h3>
+            <div class="chart-canvas-wrap chart-canvas-tall">
+              <Line :data="cumulativeChartData" :options="lineChartOptions" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Histogram -->
+        <div
+          v-else-if="activeChart === 'histogram' && histogramChartData"
+          class="chart-container"
+        >
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon
+                :icon="['fas', 'chart-simple']"
+                class="icon-sm"
+              />
+              Transaction Amount Distribution
+            </h3>
+            <div class="chart-canvas-wrap chart-canvas-tall">
+              <Bar :data="histogramChartData" :options="countBarChartOptions" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Radar Chart -->
+        <div
+          v-else-if="activeChart === 'radar' && radarChartData"
+          class="chart-container"
+        >
+          <div class="chart-card">
+            <h3 class="chart-title">
+              <FontAwesomeIcon
+                :icon="['fas', 'diagram-project']"
+                class="icon-sm"
+              />
+              Department Performance Comparison
+            </h3>
+            <div class="chart-canvas-wrap chart-canvas-tall">
+              <Radar :data="radarChartData" :options="radarOptions" />
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Table -->
-      <div class="table-wrapper">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Reference #</th>
-              <th>Officer Name</th>
-              <th>Organization</th>
-              <th>Amount</th>
-              <th>Date</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!reportData.records || reportData.records.length === 0">
-              <td colspan="5" class="empty-row">
-                <div class="empty-state">
-                  <FontAwesomeIcon
-                    :icon="['fas', 'magnifying-glass']"
-                    class="icon-xl"
-                  />
-                  <span>No records found for this period</span>
-                </div>
-              </td>
-            </tr>
-            <tr v-else v-for="record in reportData.records" :key="record.id">
-              <td class="td-ref">{{ record.reference_number }}</td>
-              <td class="td-name">{{ record.officer_name }}</td>
-              <td>
-                <span class="org-badge">{{ record.organization }}</span>
-              </td>
-              <td class="td-amount">
-                ₱{{
-                  Number(extractAmount(record.amount)).toLocaleString("en-PH", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })
-                }}
-              </td>
-              <td class="td-date">
-                {{
-                  new Date(record.date_created).toLocaleDateString("en-PH", {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
-                }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <!-- Table Section -->
+      <div class="table-section">
+        <div class="table-section-header">
+          <FontAwesomeIcon :icon="['fas', 'table']" class="icon-sm" />
+          Transaction Records
+          <span class="record-count"
+            >{{ reportData.records.length }} entries</span
+          >
+        </div>
+
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Reference #</th>
+                <th>Officer Name</th>
+                <th>Organization</th>
+                <th>College/Dept</th>
+                <th>Amount</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!reportData.records || reportData.records.length === 0">
+                <td colspan="6" class="empty-row">
+                  <div class="empty-state">
+                    <FontAwesomeIcon
+                      :icon="['fas', 'magnifying-glass']"
+                      class="icon-xl"
+                    />
+                    <span>No records found for this period</span>
+                  </div>
+                </td>
+              </tr>
+              <tr v-else v-for="record in reportData.records" :key="record.id">
+                <td class="td-ref">{{ record.reference_number }}</td>
+                <td class="td-name">{{ record.officer_name }}</td>
+                <td>
+                  <span class="org-badge">{{ record.organization }}</span>
+                </td>
+                <td>{{ record.college_department || "—" }}</td>
+                <td class="td-amount">
+                  ₱{{
+                    Number(extractAmount(record.amount)).toLocaleString(
+                      "en-PH",
+                      {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      },
+                    )
+                  }}
+                </td>
+                <td class="td-date">
+                  {{
+                    new Date(record.date_created).toLocaleDateString("en-PH", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })
+                  }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -917,7 +1811,7 @@ watch([reportType, reportYear, reportMonth], () => {
 <style scoped>
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=DM+Mono:wght@400;500&display=swap");
 
-/* ── Root ── */
+/* Root */
 .reports-root {
   font-family: "DM Sans", sans-serif;
   color: #0f172a;
@@ -928,7 +1822,7 @@ watch([reportType, reportYear, reportMonth], () => {
   min-height: 100%;
 }
 
-/* ── Page Header ── */
+/* Page Header */
 .page-header {
   display: flex;
   align-items: flex-end;
@@ -986,7 +1880,7 @@ watch([reportType, reportYear, reportMonth], () => {
   }
 }
 
-/* ── Panels ── */
+/* Panels */
 .panel {
   background: #ffffff;
   border: 1px solid #e2e8f0;
@@ -994,7 +1888,7 @@ watch([reportType, reportYear, reportMonth], () => {
   overflow: hidden;
 }
 
-/* ── Controls Panel ── */
+/* Controls Panel */
 .controls-panel {
   padding: 22px 24px;
 }
@@ -1110,40 +2004,66 @@ watch([reportType, reportYear, reportMonth], () => {
   cursor: not-allowed;
 }
 
-.spin-icon {
-  width: 15px;
-  height: 15px;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* ── Error Banner ── */
-.error-banner {
+/* Export Actions */
+.export-actions {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-  padding: 10px 14px;
-  background: #fff1f2;
-  border: 1px solid #fecdd3;
-  border-radius: 8px;
-  font-size: 13px;
-  color: #be123c;
-}
-
-/* ── Chart Toggles ── */
-.chart-toggles {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  margin-top: 18px;
-  padding-top: 16px;
+  gap: 10px;
+  margin-top: 15px;
+  padding-top: 15px;
   border-top: 1px solid #f1f5f9;
 }
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-family: "DM Sans", sans-serif;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.csv-btn {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.csv-btn:hover {
+  background: #dcfce7;
+  border-color: #86efac;
+}
+
+.pdf-btn {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+}
+
+.pdf-btn:hover {
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+
+.action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Chart Controls */
+.chart-controls {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
 .toggle-label {
   display: flex;
   align-items: center;
@@ -1181,12 +2101,17 @@ watch([reportType, reportYear, reportMonth], () => {
   transform: translateX(16px);
 }
 
-.chart-type-pills {
+.chart-type-selector {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
 }
-.pill-btn {
-  padding: 5px 14px;
+.chart-selector-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
   border-radius: 6px;
   font-size: 12px;
   font-family: "DM Sans", sans-serif;
@@ -1197,17 +2122,31 @@ watch([reportType, reportYear, reportMonth], () => {
   cursor: pointer;
   transition: all 0.15s;
 }
-.pill-btn:hover {
+.chart-selector-btn:hover {
   background: #f8fafc;
   color: #334155;
 }
-.pill-active {
+.selector-active {
   background: #0f172a !important;
   color: #f1f5f9 !important;
   border-color: #0f172a !important;
 }
 
-/* ── Loading Panel ── */
+/* Error Banner */
+.error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #be123c;
+}
+
+/* Loading Panel */
 .loading-panel {
   padding: 64px 24px;
 }
@@ -1220,10 +2159,7 @@ watch([reportType, reportYear, reportMonth], () => {
 .loading-spinner {
   width: 36px;
   height: 36px;
-  border: 3px solid #e2e8f0;
-  border-top-color: #0ea5e9;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
+  color: #0ea5e9;
 }
 .loading-text {
   font-size: 14px;
@@ -1232,7 +2168,7 @@ watch([reportType, reportYear, reportMonth], () => {
   margin: 0;
 }
 
-/* ── Report Panel ── */
+/* Report Panel */
 .report-panel-header {
   display: flex;
   align-items: flex-start;
@@ -1263,33 +2199,38 @@ watch([reportType, reportYear, reportMonth], () => {
   color: #94a3b8;
   margin: 0;
 }
-.btn-export {
-  display: inline-flex;
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-icon {
+  width: 36px;
+  height: 36px;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 18px;
-  background: transparent;
+  justify-content: center;
+  background: white;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
-  font-size: 13px;
-  font-family: "DM Sans", sans-serif;
-  font-weight: 600;
-  color: #334155;
+  color: #475569;
   cursor: pointer;
   transition: all 0.15s;
-  white-space: nowrap;
 }
-.btn-export:hover {
+
+.btn-icon:hover {
   background: #0f172a;
-  color: #f1f5f9;
+  color: white;
   border-color: #0f172a;
 }
-.btn-export:disabled {
-  opacity: 0.4;
+
+.btn-icon:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* ── KPI Cards ── */
+/* KPI Cards */
 .kpi-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1352,31 +2293,12 @@ watch([reportType, reportYear, reportMonth], () => {
   margin: 0;
 }
 
-/* ── Charts Section ── */
+/* Charts Section */
 .charts-section {
   padding: 22px 26px;
-  border-bottom: 1px solid #f1f5f9;
 }
-.charts-section-header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: #64748b;
-  margin-bottom: 18px;
-}
-.charts-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-@media (max-width: 768px) {
-  .charts-grid {
-    grid-template-columns: 1fr;
-  }
+.chart-container {
+  margin-bottom: 20px;
 }
 .chart-card {
   background: #f8fafc;
@@ -1385,31 +2307,100 @@ watch([reportType, reportYear, reportMonth], () => {
   padding: 18px;
 }
 .chart-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: #475569;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .chart-canvas-wrap {
   height: 240px;
-}
-.chart-single-wrap {
-  display: flex;
-  justify-content: center;
-}
-.chart-single-wide {
-  display: block;
-}
-.chart-card-single {
-  max-width: 580px;
-  margin: 0 auto;
 }
 .chart-canvas-tall {
   height: 300px;
 }
 
-/* ── Table Section ── */
+/* Week navigation styles */
+.chart-header-with-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.week-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 8px;
+}
+
+.week-nav-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.week-nav-btn:hover {
+  background: #0f172a;
+  color: white;
+  border-color: #0f172a;
+}
+
+.week-display {
+  font-size: 12px;
+  font-weight: 500;
+  color: #334155;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.week-today-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #0ea5e9;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.week-today-btn:hover {
+  background: #0284c7;
+}
+
+.no-data-badge {
+  font-size: 10px;
+  font-weight: 600;
+  background: #fff1f2;
+  color: #be123c;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* Table Section */
+.table-section {
+  border-top: 1px solid #f1f5f9;
+}
 .table-section-header {
   display: flex;
   align-items: center;
@@ -1420,7 +2411,6 @@ watch([reportType, reportYear, reportMonth], () => {
   text-transform: uppercase;
   color: #64748b;
   padding: 18px 26px 14px;
-  border-bottom: 1px solid #f1f5f9;
 }
 .record-count {
   margin-left: auto;
@@ -1436,6 +2426,7 @@ watch([reportType, reportYear, reportMonth], () => {
 }
 .table-wrapper {
   overflow-x: auto;
+  border-top: 1px solid #f1f5f9;
 }
 .table-wrapper::-webkit-scrollbar {
   height: 5px;
@@ -1516,7 +2507,7 @@ watch([reportType, reportYear, reportMonth], () => {
   white-space: nowrap;
 }
 
-/* ── Empty states ── */
+/* Empty states */
 .empty-row {
   padding: 0 !important;
 }
@@ -1552,6 +2543,10 @@ watch([reportType, reportYear, reportMonth], () => {
   color: #94a3b8;
   margin-bottom: 4px;
 }
+.empty-icon-wrap :deep(svg) {
+  width: 28px;
+  height: 28px;
+}
 .empty-title {
   font-size: 15px;
   font-weight: 600;
@@ -1565,68 +2560,24 @@ watch([reportType, reportYear, reportMonth], () => {
   max-width: 340px;
   line-height: 1.6;
 }
-/* Icon size utilities */
+
+/* Icon utilities */
 .icon-sm {
   width: 16px;
   height: 16px;
 }
-
 .icon-lg {
   width: 24px;
   height: 24px;
 }
-
 .icon-xl {
   width: 32px;
   height: 32px;
 }
 
-/* Update kpi-icon to handle Font Awesome properly */
-.kpi-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.kpi-icon :deep(svg) {
-  width: 24px;
-  height: 24px;
-}
-
-/* Update empty-icon-wrap */
-.empty-icon-wrap {
-  width: 60px;
-  height: 60px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-  margin-bottom: 4px;
-}
-
-.empty-icon-wrap :deep(svg) {
-  width: 28px;
-  height: 28px;
-}
-
-/* Loading spinner override */
-.loading-spinner {
-  width: 36px;
-  height: 36px;
-  color: #0ea5e9;
-}
-
 .spin-icon {
   animation: spin 0.8s linear infinite;
 }
-
 @keyframes spin {
   to {
     transform: rotate(360deg);

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onMounted, computed, watch, onUnmounted } from "vue";
 import ReceiptModal from "./ReceiptModal.vue";
 import ViewPaymentModal from "./ViewPaymentModal.vue";
 import UpdatePaymentModal from "./UpdatePaymentModal.vue";
@@ -54,6 +54,9 @@ const showRestoreDialog = ref(false);
 const paymentToRestore = ref(null);
 const restoreLoading = ref(false);
 const showDeleted = ref(false);
+
+// Dropdown state
+const activeDropdown = ref(null);
 
 // Role-based computed properties
 const isSuperAdmin = computed(() => userRole.value === "superadmin");
@@ -172,8 +175,29 @@ const toggleShowDeleted = () => {
   loadRecentPayments();
 };
 
+// Dropdown functions
+const toggleDropdown = (paymentId) => {
+  if (activeDropdown.value === paymentId) {
+    activeDropdown.value = null;
+  } else {
+    activeDropdown.value = paymentId;
+  }
+};
+
+const closeDropdown = () => {
+  activeDropdown.value = null;
+};
+
+// Handle click outside
+const handleClickOutside = (event) => {
+  if (!event.target.closest(".action-dropdown")) {
+    closeDropdown();
+  }
+};
+
 // View functions
 const viewPayment = (payment) => {
+  closeDropdown();
   selectedViewPayment.value = payment;
   showViewModal.value = true;
 };
@@ -183,8 +207,9 @@ const closeViewModal = () => {
   selectedViewPayment.value = null;
 };
 
-// Update functions - FIXED
+// Update functions
 const updatePayment = (payment) => {
+  closeDropdown();
   if (!canUpdate.value) {
     alert("You don't have permission to update records");
     return;
@@ -203,6 +228,7 @@ const closeUpdateModal = () => {
 
 // Delete functions (soft delete)
 const confirmDelete = (payment) => {
+  closeDropdown();
   if (!canDelete.value) {
     alert("You don't have permission to delete records");
     return;
@@ -268,6 +294,7 @@ const softDeletePayment = async () => {
 
 // RESTORE FUNCTIONS
 const confirmRestore = (payment) => {
+  closeDropdown();
   paymentToRestore.value = payment;
   showRestoreDialog.value = true;
 };
@@ -491,16 +518,23 @@ const clearSearch = () => {
   loadRecentPayments();
 };
 
-// Export functions
+// ==================== EXPORT FUNCTIONS ====================
+
 const formatDateForExport = (dateString) => {
   if (!dateString) return "—";
-  return new Date(dateString).toLocaleDateString("en-PH", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  try {
+    const date = new Date(dateString);
+    return date.toLocaleDateString("en-PH", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  } catch (e) {
+    return "—";
+  }
 };
 
+// This is the MAIN formatting function for PDF (already exists in your code)
 const formatAmountForPDF = (amount) => {
   if (!amount) return "PHP 0.00";
   const numAmount = Number(amount);
@@ -525,10 +559,11 @@ const prepareExportData = () => {
     Section: item.section || "—",
     "Processed By": item.processed_by || "Unknown",
     Date: formatDateForExport(item.date_created),
-    Status: item.deleted_at ? "Deleted" : "Active",
   }));
 };
 
+// IMPROVED PDF EXPORT FUNCTION
+// IMPROVED PDF EXPORT FUNCTION WITH SIGNATORIES
 const exportToPDF = () => {
   if (!canExport.value) {
     alert("You don't have permission to export data");
@@ -538,35 +573,39 @@ const exportToPDF = () => {
   exportLoading.value = true;
 
   try {
+    // Create PDF document with proper settings
     const doc = new jsPDF({
       orientation: "landscape",
       unit: "mm",
       format: "a4",
+      compress: true,
       putOnlyUsedFonts: true,
       hotfix: true,
     });
 
+    const pageWidth = doc.internal.pageSize.width;
+    const pageHeight = doc.internal.pageSize.height;
     const margins = {
-      left: 10,
-      right: 10,
-      top: 20,
-      bottom: 15,
+      left: 15,
+      right: 15,
+      top: 25,
+      bottom: 20,
     };
 
-    const pageWidth = doc.internal.pageSize.width;
+    // Add header
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(22, 163, 74);
+    doc.text("USC MEMBERSHIP SYSTEM", margins.left, 15);
 
     doc.setFont("helvetica", "normal");
-
     doc.setFontSize(14);
-    doc.setTextColor(22, 163, 74);
-    doc.text("USC MEMBERSHIP SYSTEM", margins.left, margins.top - 5);
-
-    doc.setFontSize(18);
     doc.setTextColor(0, 0, 0);
-    doc.text("Payment Records Report", margins.left, margins.top + 3);
+    doc.text("Payment Records Report", margins.left, 22);
 
-    doc.setFontSize(9);
-    doc.setTextColor(100, 116, 139);
+    // Add metadata
+    doc.setFontSize(8);
+    doc.setTextColor(100, 100, 100);
     const dateStr = new Date().toLocaleDateString("en-PH", {
       year: "numeric",
       month: "long",
@@ -575,59 +614,63 @@ const exportToPDF = () => {
       minute: "2-digit",
     });
     doc.text(
-      `Generated on: ${dateStr} by: ${userName.value || "Unknown"} (${
-        roleDisplay.value
-      })`,
-      pageWidth - margins.right - 70,
-      margins.top - 2,
+      `Generated: ${dateStr} | By: ${userName.value || "Unknown"} (${roleDisplay.value})`,
+      pageWidth - margins.right - 80,
+      15,
     );
 
-    let startY = margins.top + 12;
+    let startY = 30;
+
+    // Add filters info
     if (searchQuery.value) {
+      doc.setFontSize(9);
       doc.setTextColor(22, 163, 74);
       doc.text(`Search filter: "${searchQuery.value}"`, margins.left, startY);
       startY += 5;
     }
 
     if (showDeleted.value) {
+      doc.setFontSize(9);
       doc.setTextColor(220, 38, 38);
       doc.text("Showing deleted records", margins.left, startY);
       startY += 5;
     }
 
+    // Add record count
+    doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
-    doc.setFontSize(10);
     doc.text(`Total Records: ${totalItems.value}`, margins.left, startY);
     startY += 8;
 
+    // Prepare table data
     const tableData = searchResults.value.map((item) => [
       item.id.toString(),
       item.reference_number || "—",
-      (item.officer_name || "—").substring(0, 20),
-      (item.organization || "—").substring(0, 15),
-      (item.college_department || "N/A").substring(0, 10),
+      (item.officer_name || "—").substring(0, 25),
+      (item.organization || "—").substring(0, 20),
+      (item.college_department || "N/A").substring(0, 15),
       formatAmountForPDF(item.amount),
       (item.number_of_students || "0").toString(),
-      (item.section || "—").substring(0, 8),
-      (item.processed_by || "Unknown").substring(0, 12),
+      (item.section || "—").substring(0, 10),
+      (item.processed_by || "Unknown").substring(0, 15),
       formatDateForExport(item.date_created),
-      item.deleted_at ? "Deleted" : "Active",
     ]);
 
+    // Calculate column widths
     const columnWidths = {
-      0: 12,
-      1: 35,
-      2: 38,
-      3: 34,
-      4: 28,
-      5: 30,
-      6: 18,
-      7: 18,
-      8: 32,
-      9: 32,
-      10: 20,
+      0: 12, // ID
+      1: 30, // Reference No.
+      2: 40, // Remitter
+      3: 35, // Organization
+      4: 28, // College/Dept.
+      5: 28, // Amount
+      6: 15, // Students
+      7: 20, // Section
+      8: 30, // Processed By
+      9: 28, // Date
     };
 
+    // Add table
     autoTable(doc, {
       head: [
         [
@@ -636,39 +679,37 @@ const exportToPDF = () => {
           "Remitter",
           "Organization",
           "College/Dept.",
-          "Amount (PHP)",
+          "Amount",
           "Students",
           "Section",
           "Processed By",
           "Date",
-          "Status",
         ],
       ],
       body: tableData,
       startY: startY,
       theme: "grid",
       styles: {
-        fontSize: 7.5,
+        fontSize: 8,
         cellPadding: 3,
         lineColor: [200, 200, 200],
         lineWidth: 0.1,
         font: "helvetica",
         textColor: [50, 50, 50],
         valign: "middle",
+        overflow: "linebreak",
+        cellWidth: "wrap",
         minCellHeight: 8,
       },
       headStyles: {
         fillColor: [22, 163, 74],
         textColor: [255, 255, 255],
         fontStyle: "bold",
-        fontSize: 8,
+        fontSize: 8.5,
         halign: "center",
         valign: "middle",
         cellPadding: 4,
         minCellHeight: 10,
-      },
-      alternateRowStyles: {
-        fillColor: [249, 250, 251],
       },
       columnStyles: {
         0: { cellWidth: columnWidths[0], halign: "center" },
@@ -676,112 +717,126 @@ const exportToPDF = () => {
         2: { cellWidth: columnWidths[2], halign: "left" },
         3: { cellWidth: columnWidths[3], halign: "left" },
         4: { cellWidth: columnWidths[4], halign: "left" },
-        5: { cellWidth: columnWidths[5], halign: "right", fontStyle: "bold" },
+        5: { cellWidth: columnWidths[5], halign: "right" },
         6: { cellWidth: columnWidths[6], halign: "center" },
         7: { cellWidth: columnWidths[7], halign: "left" },
         8: { cellWidth: columnWidths[8], halign: "left" },
         9: { cellWidth: columnWidths[9], halign: "left" },
-        10: { cellWidth: columnWidths[10], halign: "center" },
       },
-      margin: { left: 10, right: 10, top: 20, bottom: 15 },
-      tableWidth: 297,
+      alternateRowStyles: {
+        fillColor: [249, 250, 251],
+      },
+      margin: margins,
+      tableWidth: "auto",
       tableLineColor: [200, 200, 200],
       tableLineWidth: 0.2,
       didDrawPage: (data) => {
+        // Add footer on each page
         doc.setFontSize(7);
         doc.setTextColor(150, 150, 150);
-        doc.text(
-          `Generated: ${new Date().toLocaleString()}`,
-          margins.left,
-          doc.internal.pageSize.height - 8,
-        );
+
         doc.text(
           `Page ${data.pageNumber} of ${doc.internal.pages.length - 1}`,
           pageWidth / 2,
-          doc.internal.pageSize.height - 8,
+          pageHeight - 10,
           { align: "center" },
         );
+
         doc.text(
-          "USC Membership System",
-          pageWidth - margins.right,
-          doc.internal.pageSize.height - 8,
+          "USC Membership System - Official Payment Records",
+          pageWidth - margins.right - 50,
+          pageHeight - 10,
           { align: "right" },
+        );
+
+        doc.text(
+          `Generated: ${new Date().toLocaleDateString()}`,
+          margins.left,
+          pageHeight - 10,
         );
       },
     });
 
+    // ============ SIGNATORIES SECTION ============
     const finalY = doc.lastAutoTable.finalY + 15;
 
+    // Only add signatures if there's enough space, otherwise add a new page
+    if (pageHeight - finalY < 60) {
+      doc.addPage();
+      var sigY = 30;
+    } else {
+      var sigY = finalY;
+    }
+
+    // Signature lines
     doc.setDrawColor(200, 200, 200);
     doc.setLineWidth(0.5);
-    doc.setFontSize(10);
-    doc.setTextColor(100, 100, 100);
 
-    const sigY1 = finalY + 15;
-    const leftPos = pageWidth / 3;
-    const rightPos = (pageWidth / 3) * 2;
+    // Prepared by (Left)
+    const leftX = pageWidth / 3;
+    const rightX = (pageWidth / 3) * 2;
 
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
-    doc.text("_____________________", leftPos, sigY1, { align: "center" });
+    doc.text("_____________________", leftX, sigY + 15, { align: "center" });
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
-    doc.text("Prepared by:", leftPos, sigY1 + 5, { align: "center" });
+    doc.text("Prepared by:", leftX, sigY + 20, { align: "center" });
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
-    doc.text("Mr. John Paul Lagumbay", leftPos, sigY1 + 10, {
+    doc.text("Mr. John Paul Lagumbay", leftX, sigY + 25, { align: "center" });
+    doc.setFontSize(7);
+    doc.setTextColor(100, 100, 100);
+    doc.text("CBA Councilor, Chairperson", leftX, sigY + 29, {
+      align: "center",
+    });
+
+    // Reviewed by (Right)
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+    doc.text("_____________________", rightX, sigY + 15, { align: "center" });
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.text("Reviewed by:", rightX, sigY + 20, { align: "center" });
+    doc.setFontSize(9);
+    doc.setTextColor(0, 0, 0);
+    doc.text("Ms. Aeshan Mikaela E. Bautista", rightX, sigY + 25, {
       align: "center",
     });
     doc.setFontSize(7);
     doc.setTextColor(100, 100, 100);
-    doc.text("CBA Councilor, Chairperson", leftPos, sigY1 + 14, {
-      align: "center",
-    });
+    doc.text("Student Regent", rightX, sigY + 29, { align: "center" });
 
+    // Approved by (Center)
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
-    doc.text("_____________________", rightPos, sigY1, { align: "center" });
-    doc.setFontSize(8);
-    doc.setTextColor(150, 150, 150);
-    doc.text("Reviewed by:", rightPos, sigY1 + 5, { align: "center" });
-    doc.setFontSize(9);
-    doc.setTextColor(0, 0, 0);
-    doc.text("Ms. Aeshan Mikaela E. Bautista", rightPos, sigY1 + 10, {
-      align: "center",
-    });
-    doc.setFontSize(7);
-    doc.setTextColor(100, 100, 100);
-    doc.text("Student Regent", rightPos, sigY1 + 14, { align: "center" });
-
-    const sigY2 = finalY + 50;
-    doc.setFontSize(10);
-    doc.setTextColor(0, 0, 0);
-    doc.text("_____________________", pageWidth / 2, sigY2, {
+    doc.text("_____________________", pageWidth / 2, sigY + 50, {
       align: "center",
     });
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
-    doc.text("Approved by:", pageWidth / 2, sigY2 + 5, { align: "center" });
+    doc.text("Approved by:", pageWidth / 2, sigY + 55, { align: "center" });
     doc.setFontSize(9);
     doc.setTextColor(0, 0, 0);
-    doc.text("Ms. Karen N. Ponce", pageWidth / 2, sigY2 + 10, {
+    doc.text("Ms. Karen N. Ponce", pageWidth / 2, sigY + 60, {
       align: "center",
     });
     doc.setFontSize(7);
     doc.setTextColor(100, 100, 100);
-    doc.text("USC Adviser", pageWidth / 2, sigY2 + 14, { align: "center" });
+    doc.text("USC Adviser", pageWidth / 2, sigY + 64, { align: "center" });
 
+    // Generate filename
     const sanitizedQuery = searchQuery.value
-      ? searchQuery.value.replace(/[^a-z0-9]/gi, "_")
+      ? searchQuery.value.replace(/[^a-z0-9]/gi, "_").substring(0, 30)
       : "";
-    const filename = `USC-Payments_${new Date().toISOString().split("T")[0]}${
+    const filename = `USC_Payments_${new Date().toISOString().split("T")[0]}${
       sanitizedQuery ? `_${sanitizedQuery}` : ""
     }${showDeleted.value ? "_with_deleted" : ""}.pdf`;
 
     doc.save(filename);
   } catch (error) {
     console.error("Error generating PDF:", error);
-    alert("Failed to generate PDF. Please try again.");
+    alert("Failed to generate PDF. Please try again. Error: " + error.message);
   } finally {
     exportLoading.value = false;
   }
@@ -811,7 +866,6 @@ const exportToExcel = () => {
       { wch: 12 },
       { wch: 15 },
       { wch: 15 },
-      { wch: 10 },
     ];
     ws["!cols"] = colWidths;
 
@@ -836,6 +890,7 @@ const exportToExcel = () => {
 
 // Receipt modal functions
 const openReceipt = (payment) => {
+  closeDropdown();
   selectedPayment.value = payment;
   showReceiptModal.value = true;
 };
@@ -862,6 +917,11 @@ watch(
 onMounted(() => {
   fetchUserSession();
   loadRecentPayments();
+  document.addEventListener("click", handleClickOutside);
+});
+
+onUnmounted(() => {
+  document.removeEventListener("click", handleClickOutside);
 });
 </script>
 
@@ -1108,7 +1168,7 @@ onMounted(() => {
           stroke-linecap="round"
           stroke-linejoin="round"
           stroke-width="2"
-          d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+          d="M12 9v2m0 4h.01m10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
         />
       </svg>
       <span>{{ errorMessage }}</span>
@@ -1147,14 +1207,13 @@ onMounted(() => {
               <th>Section</th>
               <th>Processed By</th>
               <th>Date</th>
-              <th>Status</th>
               <th class="center">Actions</th>
             </tr>
           </thead>
           <tbody>
             <!-- Loading -->
             <tr v-if="searchLoading">
-              <td colspan="12" class="state-cell">
+              <td colspan="11" class="state-cell">
                 <div class="state-inner">
                   <svg class="spin state-icon" viewBox="0 0 24 24">
                     <circle
@@ -1179,7 +1238,7 @@ onMounted(() => {
 
             <!-- Empty -->
             <tr v-else-if="totalItems === 0">
-              <td colspan="12" class="state-cell">
+              <td colspan="11" class="state-cell">
                 <div class="state-inner col">
                   <svg
                     class="empty-icon"
@@ -1192,7 +1251,7 @@ onMounted(() => {
                       stroke-linejoin="round"
                       stroke-width="1"
                       d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586
-                     a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+               a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                     />
                   </svg>
                   <p class="empty-title">No payment records found</p>
@@ -1203,7 +1262,7 @@ onMounted(() => {
               </td>
             </tr>
 
-            <!-- Rows - Paginated -->
+            <!-- Rows -->
             <tr
               v-else
               v-for="result in paginatedResults"
@@ -1269,49 +1328,12 @@ onMounted(() => {
                     : "—"
                 }}
               </td>
-              <td>
-                <span v-if="result.deleted_at" class="status-badge deleted">
-                  Deleted
-                </span>
-                <span v-else class="status-badge active">Active</span>
-              </td>
               <td class="center">
-                <div class="action-group">
-                  <!-- View Button - Always visible -->
+                <div class="action-dropdown">
                   <button
-                    class="action-btn view-btn"
-                    @click="viewPayment(result)"
-                    title="View details"
-                  >
-                    <svg
-                      class="icon"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.5"
-                        d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                      />
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.5"
-                        d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7
-                       -1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                      />
-                    </svg>
-                    View
-                  </button>
-
-                  <!-- RESTORE BUTTON - Only for deleted records and SuperAdmin -->
-                  <button
-                    v-if="result.deleted_at && isSuperAdmin"
-                    class="action-btn restore-btn"
-                    @click="confirmRestore(result)"
-                    title="Restore record"
+                    class="dropdown-trigger"
+                    @click.stop="toggleDropdown(result.id)"
+                    :class="{ active: activeDropdown === result.id }"
                   >
                     <svg
                       class="icon"
@@ -1323,21 +1345,13 @@ onMounted(() => {
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         stroke-width="2"
-                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                        d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"
                       />
                     </svg>
-                    Restore
-                  </button>
-
-                  <!-- Update Button - Only for active records and if user has permission -->
-                  <button
-                    v-if="!result.deleted_at && canUpdate"
-                    class="action-btn update-btn"
-                    @click="updatePayment(result)"
-                    title="Update record"
-                  >
+                    Actions
                     <svg
-                      class="icon"
+                      class="chevron-icon"
+                      :class="{ rotated: activeDropdown === result.id }"
                       fill="none"
                       viewBox="0 0 24 24"
                       stroke="currentColor"
@@ -1345,59 +1359,132 @@ onMounted(() => {
                       <path
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                        stroke-width="1.5"
-                        d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                        stroke-width="2"
+                        d="M19 9l-7 7-7-7"
                       />
                     </svg>
-                    Update
                   </button>
 
-                  <!-- Receipt Button - Only for active records -->
-                  <button
-                    v-if="!result.deleted_at"
-                    class="action-btn receipt-btn"
-                    @click="openReceipt(result)"
-                    title="View receipt"
+                  <div
+                    v-if="activeDropdown === result.id"
+                    class="dropdown-menu"
+                    @click.stop
                   >
-                    <svg
-                      class="icon"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
+                    <!-- View Button -->
+                    <button
+                      class="dropdown-item view-item"
+                      @click="viewPayment(result)"
                     >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.5"
-                        d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586
-                       a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                      />
-                    </svg>
-                    Receipt
-                  </button>
+                      <svg
+                        class="icon"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.5"
+                          d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                        />
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.5"
+                          d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7 -1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                        />
+                      </svg>
+                      View Details
+                    </button>
 
-                  <!-- Delete Button - Only for active records and if user has permission -->
-                  <button
-                    v-if="!result.deleted_at && canDelete"
-                    class="action-btn delete-btn"
-                    @click="confirmDelete(result)"
-                    title="Delete record (soft delete)"
-                  >
-                    <svg
-                      class="icon"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
+                    <!-- RESTORE BUTTON -->
+                    <button
+                      v-if="result.deleted_at && isSuperAdmin"
+                      class="dropdown-item restore-item"
+                      @click="confirmRestore(result)"
                     >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="1.5"
-                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                      />
-                    </svg>
-                    Delete
-                  </button>
+                      <svg
+                        class="icon"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                        />
+                      </svg>
+                      Restore Record
+                    </button>
+
+                    <!-- Update Button -->
+                    <button
+                      v-if="!result.deleted_at && canUpdate"
+                      class="dropdown-item update-item"
+                      @click="updatePayment(result)"
+                    >
+                      <svg
+                        class="icon"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.5"
+                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                        />
+                      </svg>
+                      Update Record
+                    </button>
+
+                    <!-- Receipt Button -->
+                    <button
+                      v-if="!result.deleted_at"
+                      class="dropdown-item receipt-item"
+                      @click="openReceipt(result)"
+                    >
+                      <svg
+                        class="icon"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.5"
+                          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586 a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                        />
+                      </svg>
+                      View Receipt
+                    </button>
+
+                    <!-- Delete Button -->
+                    <button
+                      v-if="!result.deleted_at && canDelete"
+                      class="dropdown-item delete-item"
+                      @click="confirmDelete(result)"
+                    >
+                      <svg
+                        class="icon"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="1.5"
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                        />
+                      </svg>
+                      Delete Record
+                    </button>
+                  </div>
                 </div>
               </td>
             </tr>
@@ -1722,7 +1809,7 @@ onMounted(() => {
       @print="openReceipt"
     />
 
-    <!-- Update Modal - ADDED HERE -->
+    <!-- Update Modal -->
     <UpdatePaymentModal
       :show="showUpdateModal"
       :payment-data="selectedUpdatePayment"
@@ -1740,359 +1827,11 @@ onMounted(() => {
   </div>
 </template>
 
-<style scoped>
+<style>
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap");
 
-.id-badge {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  padding: 2px 7px;
-  letter-spacing: 0.02em;
-  display: inline-block;
-  min-width: 30px;
-  text-align: center;
-}
-
-.role-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 20px;
-  letter-spacing: 0.3px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-}
-
-.role-badge.superadmin {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-}
-
-.role-badge.admin {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-  color: white;
-}
-
-.role-badge.finance {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: white;
-}
-
-.role-badge .icon {
-  width: 12px;
-  height: 12px;
-}
-
-.update-btn {
-  color: #2563eb;
-  background: #eff6ff;
-  border-color: #bfdbfe;
-}
-.update-btn:hover {
-  background: #dbeafe;
-  border-color: #93c5fd;
-}
-
-.delete-btn {
-  color: #dc2626;
-  background: #fef2f2;
-  border-color: #fecaca;
-}
-.delete-btn:hover {
-  background: #fee2e2;
-  border-color: #fca5a5;
-}
-
-.restore-btn {
-  color: #f59e0b;
-  background: #fffbeb;
-  border-color: #fcd34d;
-}
-.restore-btn:hover {
-  background: #fef3c7;
-  border-color: #fbbf24;
-}
-
-.permission-denied {
-  opacity: 0.5;
-  cursor: not-allowed !important;
-  pointer-events: none;
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  backdrop-filter: blur(4px);
-  animation: fadeIn 0.2s ease;
-}
-
-.modal-dialog {
-  background: white;
-  border-radius: 16px;
-  width: 90%;
-  max-width: 450px;
-  box-shadow:
-    0 20px 25px -5px rgba(0, 0, 0, 0.1),
-    0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  animation: slideUp 0.3s ease;
-  overflow: hidden;
-}
-
-.delete-modal .modal-header,
-.restore-modal .modal-header {
-  padding: 20px 24px;
-  border-bottom: 1px solid #fecaca;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.delete-modal .modal-header {
-  background: #fef2f2;
-}
-.restore-modal .modal-header {
-  background: #fffbeb;
-  border-bottom: 1px solid #fcd34d;
-}
-
-.delete-modal .modal-header h3 {
-  color: #991b1b;
-}
-.restore-modal .modal-header h3 {
-  color: #b45309;
-}
-
-.modal-header h3 {
-  font-size: 18px;
-  font-weight: 600;
-  margin: 0;
-}
-
-.close-btn {
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
-}
-.delete-modal .close-btn {
-  color: #991b1b;
-}
-.restore-modal .close-btn {
-  color: #b45309;
-}
-.close-btn:hover {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-.modal-body {
-  padding: 24px;
-}
-
-.delete-warning,
-.restore-warning {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.warning-icon {
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-}
-.delete-warning .warning-icon {
-  color: #dc2626;
-}
-.restore-warning .warning-icon {
-  color: #f59e0b;
-}
-
-.warning-text {
-  font-size: 14px;
-  color: #1f2937;
-  margin: 0;
-}
-
-.warning-sub {
-  display: block;
-  font-size: 12px;
-  color: #6b7280;
-  margin-top: 4px;
-}
-
-.record-details {
-  background: #f9fafb;
-  padding: 16px;
-  border-radius: 8px;
-  font-size: 13px;
-}
-
-.record-details p {
-  margin: 6px 0;
-  color: #374151;
-}
-
-.record-details strong {
-  color: #111827;
-  min-width: 100px;
-  display: inline-block;
-}
-
-.modal-footer {
-  padding: 16px 24px;
-  background: #f9fafb;
-  border-top: 1px solid #e5e7eb;
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-.cancel-btn {
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #374151;
-  background: white;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.cancel-btn:hover:not(:disabled) {
-  background: #f3f4f6;
-  border-color: #9ca3af;
-}
-
-.delete-confirm-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: white;
-  background: #dc2626;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.delete-confirm-btn:hover:not(:disabled) {
-  background: #b91c1c;
-}
-.delete-confirm-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.restore-confirm-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: white;
-  background: #f59e0b;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.restore-confirm-btn:hover:not(:disabled) {
-  background: #d97706;
-}
-.restore-confirm-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.toggle-container {
-  margin-right: 8px;
-}
-
-.toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  background: white;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #4b5563;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.toggle-btn:hover {
-  background: #f3f4f6;
-  border-color: #9ca3af;
-}
-
-.toggle-btn.active {
-  background: #dc2626;
-  border-color: #b91c1c;
-  color: white;
-}
-
-.toggle-btn.active:hover {
-  background: #b91c1c;
-}
-
-.deleted-row {
-  background: #fff5f5;
-  opacity: 0.8;
-}
-
-.deleted-row:hover {
-  background: #fee2e2 !important;
-}
-
-.status-badge {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-.status-badge.active {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.status-badge.deleted {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.deleted-label {
-  font-size: 11px;
-  color: #dc2626;
-  font-weight: 500;
-  margin-left: 5px;
-  background: #fee2e2;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.payments-wrapper {
+/* SIGURADUHIN NA MAY ROOT VARIABLES ITO */
+:root {
   --green-700: #15803d;
   --green-600: #16a34a;
   --green-500: #22c55e;
@@ -2184,6 +1923,72 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 20px;
+  letter-spacing: 0.3px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.role-badge.superadmin {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.role-badge.admin {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: white;
+}
+
+.role-badge.finance {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+}
+
+.role-badge .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.toggle-container {
+  margin-right: 8px;
+}
+
+.toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4b5563;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.toggle-btn:hover {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+
+.toggle-btn.active {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: white;
+}
+
+.toggle-btn.active:hover {
+  background: #b91c1c;
+}
+
 .clear-btn {
   display: flex;
   align-items: center;
@@ -2253,6 +2058,12 @@ onMounted(() => {
   background: #dcfce7;
   border-color: #86efac;
   color: #16a34a;
+}
+
+.permission-denied {
+  opacity: 0.5;
+  cursor: not-allowed !important;
+  pointer-events: none;
 }
 
 .search-row {
@@ -2385,6 +2196,16 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
+.deleted-label {
+  font-size: 11px;
+  color: #dc2626;
+  font-weight: 500;
+  margin-left: 5px;
+  background: #fee2e2;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
 .table-divider {
   height: 1px;
   background: var(--border-light);
@@ -2436,6 +2257,27 @@ onMounted(() => {
   vertical-align: middle;
   color: var(--text-primary);
   white-space: nowrap;
+}
+
+.deleted-row {
+  background: #fff5f5;
+  opacity: 0.8;
+}
+
+.deleted-row:hover {
+  background: #fee2e2 !important;
+}
+
+.id-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
 }
 
 .ref-badge {
@@ -2498,43 +2340,136 @@ onMounted(() => {
   font-size: 12px;
 }
 
-.action-group {
-  display: flex;
-  gap: 5px;
-  justify-content: center;
-  flex-wrap: wrap;
+.status-badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
 }
 
-.action-btn {
+.status-badge.active {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-badge.deleted {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+/* Dropdown Styles */
+.action-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.dropdown-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
+  gap: 6px;
+  padding: 6px 12px;
   font-family: var(--font-body);
   font-size: 12px;
   font-weight: 500;
-  border-radius: var(--radius-sm);
-  border: 1px solid;
-  cursor: pointer;
-  transition: all 0.13s ease;
-}
-.view-btn {
   color: var(--text-secondary);
   background: var(--surface);
-  border-color: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  min-width: 90px;
+  justify-content: center;
 }
-.view-btn:hover {
-  background: var(--surface-2);
-  border-color: #d1d5db;
-}
-.receipt-btn {
-  color: var(--green-700);
+
+.dropdown-trigger:hover {
   background: var(--green-50);
-  border-color: var(--green-100);
+  border-color: var(--green-600);
+  color: var(--green-700);
 }
-.receipt-btn:hover {
-  background: var(--green-100);
-  border-color: #bbf7d0;
+
+.dropdown-trigger.active {
+  background: var(--green-600);
+  border-color: var(--green-600);
+  color: white;
+}
+
+.dropdown-trigger .chevron-icon {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.2s ease;
+}
+
+.dropdown-trigger .chevron-icon.rotated {
+  transform: rotate(180deg);
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 180px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 100;
+  overflow: hidden;
+  animation: dropdownFade 0.2s ease;
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: white;
+  border: none;
+  border-bottom: 1px solid var(--border-light);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: left;
+}
+
+.dropdown-item:last-child {
+  border-bottom: none;
+}
+
+.dropdown-item .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Dropdown item hover states */
+.dropdown-item.view-item:hover {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.dropdown-item.update-item:hover {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.dropdown-item.receipt-item:hover {
+  background: var(--green-50);
+  color: var(--green-700);
+}
+
+.dropdown-item.delete-item:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.dropdown-item.restore-item:hover {
+  background: #fffbeb;
+  color: #f59e0b;
 }
 
 .state-cell {
@@ -2732,6 +2667,205 @@ onMounted(() => {
   opacity: 0.8;
 }
 
+/* Modal Styles */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+  animation: fadeIn 0.2s ease;
+}
+
+.modal-dialog {
+  background: white;
+  border-radius: 16px;
+  width: 90%;
+  max-width: 450px;
+  box-shadow:
+    0 20px 25px -5px rgba(0, 0, 0, 0.1),
+    0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  animation: slideUp 0.3s ease;
+  overflow: hidden;
+}
+
+.delete-modal .modal-header,
+.restore-modal .modal-header {
+  padding: 20px 24px;
+  border-bottom: 1px solid #fecaca;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.delete-modal .modal-header {
+  background: #fef2f2;
+}
+.restore-modal .modal-header {
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+}
+
+.delete-modal .modal-header h3 {
+  color: #991b1b;
+}
+.restore-modal .modal-header h3 {
+  color: #b45309;
+}
+
+.modal-header h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.close-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+}
+.delete-modal .close-btn {
+  color: #991b1b;
+}
+.restore-modal .close-btn {
+  color: #b45309;
+}
+.close-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.modal-body {
+  padding: 24px;
+}
+
+.delete-warning,
+.restore-warning {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.warning-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.delete-warning .warning-icon {
+  color: #dc2626;
+}
+.restore-warning .warning-icon {
+  color: #f59e0b;
+}
+
+.warning-text {
+  font-size: 14px;
+  color: #1f2937;
+  margin: 0;
+}
+
+.warning-sub {
+  display: block;
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 4px;
+}
+
+.record-details {
+  background: #f9fafb;
+  padding: 16px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.record-details p {
+  margin: 6px 0;
+  color: #374151;
+}
+
+.record-details strong {
+  color: #111827;
+  min-width: 100px;
+  display: inline-block;
+}
+
+.modal-footer {
+  padding: 16px 24px;
+  background: #f9fafb;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.cancel-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+  background: white;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.cancel-btn:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+
+.delete-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: white;
+  background: #dc2626;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.delete-confirm-btn:hover:not(:disabled) {
+  background: #b91c1c;
+}
+.delete-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.restore-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: white;
+  background: #f59e0b;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.restore-confirm-btn:hover:not(:disabled) {
+  background: #d97706;
+}
+.restore-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Animations */
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -2752,6 +2886,17 @@ onMounted(() => {
   }
 }
 
+@keyframes dropdownFade {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes rotate {
   from {
     transform: rotate(0deg);
@@ -2761,6 +2906,7 @@ onMounted(() => {
   }
 }
 
+/* Responsive */
 @media (max-width: 768px) {
   .pagination-controls {
     flex-direction: column;
@@ -2779,15 +2925,6 @@ onMounted(() => {
     margin: 8px 0;
   }
 
-  .action-group {
-    flex-direction: column;
-  }
-
-  .action-btn {
-    width: 100%;
-    justify-content: center;
-  }
-
   .header-actions {
     flex-wrap: wrap;
   }
@@ -2802,46 +2939,27 @@ onMounted(() => {
     width: 100%;
     justify-content: center;
   }
-}
-/* Add these styles sa iyong style section */
-.restore-modal .modal-header {
-  background: #fffbeb;
-  border-bottom: 1px solid #fcd34d;
-}
 
-.restore-modal .modal-header h3 {
-  color: #b45309;
-}
+  /* Mobile dropdown */
+  .dropdown-menu {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    animation: slideUp 0.3s ease;
+  }
 
-.restore-modal .close-btn {
-  color: #b45309;
-}
+  .dropdown-item {
+    padding: 14px 20px;
+    font-size: 14px;
+  }
 
-.restore-warning .warning-icon {
-  color: #f59e0b;
-}
-
-.restore-confirm-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: white;
-  background: #f59e0b;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.restore-confirm-btn:hover:not(:disabled) {
-  background: #d97706;
-}
-
-.restore-confirm-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  .dropdown-trigger {
+    min-width: 100%;
+  }
 }
 </style>

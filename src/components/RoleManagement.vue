@@ -702,7 +702,7 @@
             </div>
           </div>
 
-          <!-- Custom Permissions Section -->
+          <!-- Custom Permissions Section with Toggle Switches -->
           <div class="permissions-section">
             <h3>
               <!-- fa-key -->
@@ -744,12 +744,9 @@
             </p>
 
             <div class="permissions-grid">
+              <!-- Update Permission Toggle -->
               <div class="permission-item">
-                <label class="checkbox-label">
-                  <input
-                    type="checkbox"
-                    v-model="formData.permissions.update"
-                  />
+                <div class="permission-info">
                   <span class="permission-name">
                     <!-- fa-edit -->
                     <svg
@@ -760,8 +757,8 @@
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
-                      width="13"
-                      height="13"
+                      width="16"
+                      height="16"
                     >
                       <path
                         d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"
@@ -771,52 +768,36 @@
                       />
                     </svg>
                     Update Records
-                    <span class="default-hint">
-                      (Default:
-                      <svg
-                        v-if="getDefaultPermission('update', formData.role)"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        width="11"
-                        height="11"
-                        class="text-success"
-                      >
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                        <polyline points="22 4 12 14.01 9 11.01" />
-                      </svg>
-                      <svg
-                        v-else
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        width="11"
-                        height="11"
-                        class="text-danger"
-                      >
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="15" y1="9" x2="9" y2="15" />
-                        <line x1="9" y1="9" x2="15" y2="15" />
-                      </svg>
-                      )
+                  </span>
+                  <span class="default-hint">
+                    Default:
+                    <span
+                      :class="
+                        getDefaultPermission('update', formData.role)
+                          ? 'text-success'
+                          : 'text-danger'
+                      "
+                    >
+                      {{
+                        getDefaultPermission("update", formData.role)
+                          ? "Allowed"
+                          : "Denied"
+                      }}
                     </span>
                   </span>
-                </label>
-              </div>
-              <div class="permission-item">
-                <label class="checkbox-label">
+                </div>
+                <label class="switch">
                   <input
                     type="checkbox"
-                    v-model="formData.permissions.delete"
+                    v-model="formData.permissions.update"
                   />
+                  <span class="slider round"></span>
+                </label>
+              </div>
+
+              <!-- Delete Permission Toggle -->
+              <div class="permission-item">
+                <div class="permission-info">
                   <span class="permission-name">
                     <!-- fa-trash-alt -->
                     <svg
@@ -827,8 +808,8 @@
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
-                      width="13"
-                      height="13"
+                      width="16"
+                      height="16"
                     >
                       <polyline points="3 6 5 6 21 6" />
                       <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
@@ -837,46 +818,47 @@
                       <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
                     </svg>
                     Delete Records
-                    <span class="default-hint">
-                      (Default:
-                      <svg
-                        v-if="getDefaultPermission('delete', formData.role)"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        width="11"
-                        height="11"
-                        class="text-success"
-                      >
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                        <polyline points="22 4 12 14.01 9 11.01" />
-                      </svg>
-                      <svg
-                        v-else
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        width="11"
-                        height="11"
-                        class="text-danger"
-                      >
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="15" y1="9" x2="9" y2="15" />
-                        <line x1="9" y1="9" x2="15" y2="15" />
-                      </svg>
-                      )
+                  </span>
+                  <span class="default-hint">
+                    Default:
+                    <span
+                      :class="
+                        getDefaultPermission('delete', formData.role)
+                          ? 'text-success'
+                          : 'text-danger'
+                      "
+                    >
+                      {{
+                        getDefaultPermission("delete", formData.role)
+                          ? "Allowed"
+                          : "Denied"
+                      }}
                     </span>
                   </span>
+                </div>
+                <label class="switch">
+                  <input
+                    type="checkbox"
+                    v-model="formData.permissions.delete"
+                  />
+                  <span class="slider round"></span>
                 </label>
               </div>
+            </div>
+
+            <!-- Status Badge for Custom Permissions -->
+            <div v-if="hasCustomPermissions" class="custom-permissions-badge">
+              <!-- fa-bolt -->
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                width="14"
+                height="14"
+              >
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              Custom permissions set
             </div>
 
             <!-- Info Message -->
@@ -1177,6 +1159,17 @@ const formData = ref({
   permissions: { update: false, delete: false },
 });
 
+// Computed property to check if there are any custom permissions
+const hasCustomPermissions = computed(() => {
+  if (!selectedUser.value) return false;
+  const defaultUpdate = rolePermissions[formData.value.role]?.update || false;
+  const defaultDelete = rolePermissions[formData.value.role]?.delete || false;
+  return (
+    formData.value.permissions.update !== defaultUpdate ||
+    formData.value.permissions.delete !== defaultDelete
+  );
+});
+
 const filteredUsers = computed(() => {
   let result = [...users.value];
   if (searchQuery.value) {
@@ -1280,6 +1273,7 @@ const nextPage = () => {
 
 const openAddUserModal = () => {
   modalMode.value = "add";
+  selectedUser.value = null;
   formData.value = {
     first_name: "",
     middle_name: "",
@@ -1348,6 +1342,9 @@ const saveUser = async () => {
         ? "http://localhost/usc-membership/backend/create_user.php"
         : "http://localhost/usc-membership/backend/update_user.php";
 
+    console.log("Sending request to:", url);
+    console.log("With data:", userData);
+
     const response = await fetch(url, {
       method: "POST",
       credentials: "include",
@@ -1355,7 +1352,38 @@ const saveUser = async () => {
       body: JSON.stringify(userData),
     });
 
-    const data = JSON.parse(await response.text());
+    // ✅ Kunin ang response bilang TEXT para makita ang actual error
+    const responseText = await response.text();
+
+    // ✅ I-print sa console ang actual response
+    console.log("=== SERVER RESPONSE (RAW) ===");
+    console.log(responseText);
+    console.log("=== END SERVER RESPONSE ===");
+
+    // ✅ I-check kung may laman
+    if (!responseText) {
+      throw new Error("Empty response from server");
+    }
+
+    // ✅ I-check kung HTML ang response
+    if (responseText.trim().startsWith("<")) {
+      console.error("Server returned HTML instead of JSON");
+      console.error("First 200 characters:", responseText.substring(0, 200));
+      throw new Error("Server returned HTML - check PHP errors");
+    }
+
+    // ✅ Subukang i-parse
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch (parseError) {
+      console.error("JSON Parse Error:", parseError);
+      console.error("Response that caused error:", responseText);
+      throw new Error(
+        `Invalid JSON response: ${responseText.substring(0, 100)}`,
+      );
+    }
+
     if (data.success) {
       await fetchUsers();
       closeModal();
@@ -1365,8 +1393,9 @@ const saveUser = async () => {
       alert(data.message || "Error saving user");
     }
   } catch (error) {
+    // Line 1377 - eto ang nakikita mong error
     console.error("Error saving user:", error);
-    alert("Failed to save user: " + error.message);
+    alert("Failed to save user. Check console for details (F12)");
   } finally {
     saving.value = false;
   }
@@ -1970,39 +1999,127 @@ onMounted(() => {
 .permissions-grid {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   margin-bottom: 16px;
 }
 .permission-item {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
 }
-.checkbox-label {
+.permission-info {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 14px;
-  color: #334155;
-}
-.checkbox-label input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: #16a34a;
+  flex-direction: column;
+  gap: 4px;
 }
 .permission-name {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-weight: 500;
+  color: #1e293b;
 }
 .default-hint {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: #64748b;
-  font-weight: normal;
+  margin-left: 24px;
+}
+
+/* Toggle Switch Styles */
+/* Toggle Switch Styles - Smaller Version */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+  margin-left: 12px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: #e2e8f0;
+  transition: 0.3s;
+  border-radius: 34px;
+  border: 1px solid #cbd5e1;
+}
+
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 2px;
+  bottom: 1px;
+  background-color: white;
+  transition: 0.3s;
+  border-radius: 50%;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+input:checked + .slider {
+  background-color: #16a34a;
+  border-color: #15803d;
+}
+
+input:checked + .slider:before {
+  transform: translateX(18px);
+  background-color: white;
+}
+
+input:focus + .slider {
+  box-shadow: 0 0 1px #16a34a;
+}
+
+.slider.round {
+  border-radius: 34px;
+}
+
+.slider.round:before {
+  border-radius: 50%;
+}
+
+/* Hover effect */
+.switch:hover .slider {
+  background-color: #cbd5e1;
+}
+
+.switch:hover input:checked + .slider {
+  background-color: #15803d;
+}
+
+/* Disabled state */
+.switch input:disabled + .slider {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.custom-permissions-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: #fef3c7;
+  color: #b45309;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  margin-bottom: 12px;
 }
 
 .info-message {
@@ -2083,6 +2200,14 @@ onMounted(() => {
     flex-direction: column;
     gap: 16px;
     align-items: flex-start;
+  }
+  .permission-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .switch {
+    margin-left: 0;
   }
 }
 </style>

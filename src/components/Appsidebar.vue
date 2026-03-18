@@ -157,7 +157,7 @@ const roleBadgeClass = computed(() => {
               'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0xIDE1aC0ydi0yaDJ2MnptMC00aC0yVjdoMnY2eiIvPjwvc3ZnPg==';
           "
         />
-        <span class="sidebar-brand-name">USC Finance</span>
+        <span class="sidebar-brand-name">USC Finance System</span>
       </div>
       <button
         class="sidebar-toggle"

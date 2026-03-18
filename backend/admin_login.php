@@ -42,6 +42,7 @@ while ($column = $columns_check->fetch_assoc()) {
 $has_role_column = in_array('role', $available_columns);
 $has_is_active_column = in_array('is_active', $available_columns);
 $has_permissions_column = in_array('permissions', $available_columns);
+$has_last_login_column = in_array('last_login', $available_columns); // ADD THIS
 
 // Build SELECT query based on available columns
 $select_columns = "id, first_name, middle_name, last_name, username, password";
@@ -54,6 +55,7 @@ if ($has_is_active_column) {
 if ($has_permissions_column) {
     $select_columns .= ", permissions";
 }
+// last_login is automatically selected if it exists
 
 $sql = "SELECT $select_columns FROM officers WHERE username = ?";
 $stmt = $conn->prepare($sql);
@@ -75,6 +77,16 @@ if ($row = $result->fetch_assoc()) {
     
     // Direct comparison for plain text password
     if ($password === $row['password']) {
+        
+        // ========== ADD THIS: UPDATE LAST LOGIN ==========
+        if ($has_last_login_column) {
+            $update_sql = "UPDATE officers SET last_login = NOW() WHERE id = ?";
+            $update_stmt = $conn->prepare($update_sql);
+            $update_stmt->bind_param("i", $row['id']);
+            $update_stmt->execute();
+            $update_stmt->close();
+        }
+        // ========== END OF ADDED CODE ==========
         
         // Construct full name
         $full_name = $row['first_name'];
